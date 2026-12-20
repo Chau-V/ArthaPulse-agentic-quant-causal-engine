@@ -25,10 +25,10 @@ logger = logging.getLogger(__name__)
 
 
 def _causal_swings(df: pd.DataFrame, swing_length: int = 5) -> tuple[pd.DataFrame, dict[int, int]]:
-    """Compute strictly causal alternating swing highs and lows.
+    """Compute strictly causal confirmed swing highs and lows.
 
     A pivot at bar t depends ONLY on bars [t - L, t + L], so it is confirmed at bar t + L.
-    Alternation is enforced strictly left-to-right so future bars never repaint past swings.
+    Every confirmed pivot remains immutable once its window closes (never retroactively deleted).
     """
     n = len(df)
     highs = df["high"].to_numpy(dtype=float)
@@ -101,7 +101,10 @@ def _causal_bos_choch(
                 "broken_idx": brk_idx,
                 "confirmed_idx": conf_idx,
                 "time": _chart_time(orig_index[brk_idx], intraday),
-                "date": _iso_ts(orig_index[brk_idx]),
+                "confirmed_time": _chart_time(orig_index[conf_idx], intraday),
+                "broken_date": _iso_ts(orig_index[brk_idx]),
+                "confirmed_date": _iso_ts(orig_index[conf_idx]),
+                "date": _iso_ts(orig_index[conf_idx]),
             }
         )
 
@@ -147,7 +150,14 @@ def _iso_ts(idx_val: Any) -> str:
 def _chart_time(idx_val: Any, intraday: bool) -> Any:
     if isinstance(idx_val, pd.Timestamp):
         if intraday:
-            return int(idx_val.timestamp())
+            # Treat naive IST wall-clock timestamps as UTC epoch so Lightweight Charts
+            # displays identical IST session times regardless of host OS timezone.
+            ts = (
+                idx_val.tz_localize("UTC")
+                if idx_val.tzinfo is None
+                else idx_val.tz_convert("Asia/Kolkata").tz_localize(None).tz_localize("UTC")
+            )
+            return int(ts.timestamp())
         return idx_val.strftime("%Y-%m-%d")
     return str(idx_val)
 
@@ -178,6 +188,7 @@ def compute_causal_smc(
             "vwap_series": [],
             "vol_delta_series": [],
             "latest_vwap": None,
+            "vwap_is_volume_weighted": False,
             "latest_vol_delta": 0.0,
             "liq_status": "BALANCED",
         }
@@ -218,7 +229,9 @@ def compute_causal_smc(
                         conf_idx = max(conf_idx, ev["confirmed_idx"])
                 if conf_idx >= n:
                     continue
-                is_mitigated = mit_idx is not None and conf_idx < mit_idx < n
+                # Any breach before or at confirmation invalidates the zone immediately upon
+                # confirmation rather than leaving a stale "active" zone.
+                is_mitigated = mit_idx is not None and idx_i < mit_idx < n
                 top = float(ob_df["Top"].iloc[idx_i])
                 bot = float(ob_df["Bottom"].iloc[idx_i])
                 mid = (top + bot) / 2.0
@@ -250,7 +263,7 @@ def compute_causal_smc(
                 conf_idx = idx_i + 1
                 mit_raw = fvg_df["MitigatedIndex"].iloc[idx_i]
                 mit_idx = int(mit_raw) if (pd.notna(mit_raw) and mit_raw > 0) else None
-                is_mitigated = mit_idx is not None and conf_idx < mit_idx < n
+                is_mitigated = mit_idx is not None and conf_idx <= mit_idx < n
                 top = float(fvg_df["Top"].iloc[idx_i])
                 bot = float(fvg_df["Bottom"].iloc[idx_i])
                 mid = (top + bot) / 2.0
@@ -285,7 +298,7 @@ def compute_causal_smc(
                     continue
                 swept_raw = liq_df["Swept"].iloc[idx_i]
                 swept_idx = int(swept_raw) if (pd.notna(swept_raw) and swept_raw > 0) else None
-                is_swept = swept_idx is not None and conf_idx < swept_idx < n
+                is_swept = swept_idx is not None and max(idx_i, end_idx) < swept_idx < n
                 lvl = float(liq_df["Level"].iloc[idx_i])
                 liquidity_pools.append(
                     {
@@ -348,12 +361,13 @@ def compute_causal_smc(
         else:
             orh, orl = pdh, pdl
     else:
-        # On Daily bars, opening range = current week's first session high/low
+        # On Daily bars, reference latest completed session high/low
         orh = round(float(work["high"].iloc[-1]), 2)
         orl = round(float(work["low"].iloc[-1]), 2)
 
     # VWAP (session VWAP for intraday, rolling 20-bar VWAP for daily)
     tp = (work["high"] + work["low"] + work["close"]) / 3.0
+    has_real_volume = bool((work["volume"].fillna(0.0) > 0).any())
     vol = work["volume"].replace(0, np.nan).fillna(1.0)
     if intraday and isinstance(work.index, pd.DatetimeIndex):
         grp = work.index.date
@@ -365,7 +379,7 @@ def compute_causal_smc(
         cum_v = vol.rolling(20, min_periods=1).sum()
         vwap = (cum_pv / cum_v).ffill().bfill()
 
-    # Volume Delta proxy: signed pressure = ((close - open) / max(range, eps)) * volume
+    # Volume Delta proxy via Close Location Value (CLV): ((2C - H - L) / (H - L)) * volume
     rng = (work["high"] - work["low"]).replace(0, np.nan)
     clv = ((2.0 * work["close"] - work["high"] - work["low"]) / rng).fillna(0.0).clip(-1.0, 1.0)
     vdelta = clv * work["volume"].fillna(0.0)
@@ -418,6 +432,7 @@ def compute_causal_smc(
         "vwap_series": vwap_series,
         "vol_delta_series": vol_delta_series,
         "latest_vwap": round(float(vwap.iloc[-1]), 2),
+        "vwap_is_volume_weighted": has_real_volume,
         "latest_vol_delta": round(float(vdelta.iloc[-1]), 2),
         "liq_status": liq_status,
         "confirmed_swings_count": len(confirmed_swings),

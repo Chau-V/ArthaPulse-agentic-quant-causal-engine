@@ -90,6 +90,29 @@ class TestQuantML(unittest.TestCase):
         self.assertEqual(len(dots), 12)
         self.assertTrue(all(d in (-1, 0, 1) for d in dots))
 
+    def test_extract_anomaly_features_true_range_and_no_self_masking(self) -> None:
+        df_base = _sample_df(60, drift=0.2, vol_base=400_000.0)
+        df_big_gap = df_base.copy()
+        # Add an overnight gap & huge intraday swing ONLY on the last bar
+        prev_c = float(df_big_gap["close"].iloc[-2])
+        df_big_gap.iloc[-1, df_big_gap.columns.get_loc("open")] = prev_c * 1.08
+        df_big_gap.iloc[-1, df_big_gap.columns.get_loc("high")] = prev_c * 1.12
+        df_big_gap.iloc[-1, df_big_gap.columns.get_loc("low")] = prev_c * 1.07
+        df_big_gap.iloc[-1, df_big_gap.columns.get_loc("close")] = prev_c * 1.11
+
+        # Exact doubling of bar[-1] return vs half must scale abs_ret_z linearly when uncapped
+        df_half = df_base.copy()
+        df_half.iloc[-1, df_half.columns.get_loc("close")] = prev_c * 1.01
+        df_dbl = df_base.copy()
+        df_dbl.iloc[-1, df_dbl.columns.get_loc("close")] = prev_c * 1.02
+        f_half = extract_anomaly_features(df_half, 0.0, 0.0)
+        f_dbl = extract_anomaly_features(df_dbl, 0.0, 0.0)
+        self.assertAlmostEqual(f_dbl[0], f_half[0] * 2.0, delta=0.05)
+
+        f_gap = extract_anomaly_features(df_big_gap, 5.0, 0.0)
+        self.assertGreater(f_gap[4], 2.0)  # gap_atr detects overnight gap cleanly
+        self.assertGreater(f_gap[0], 3.0)  # abs_ret_z not masked by current-bar return
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -7,7 +7,7 @@ import unittest
 import numpy as np
 import pandas as pd
 
-from arthapulse.causal_smc import _causal_swings, compute_causal_smc
+from arthapulse.causal_smc import _causal_swings, _chart_time, compute_causal_smc
 
 
 def _make_multi_wave_ohlcv(n: int = 120, seed: int = 17) -> pd.DataFrame:
@@ -65,10 +65,11 @@ class TestCausalSMC(unittest.TestCase):
         res_full = compute_causal_smc(df, swing_length=swing_len, intraday=False)
         res_pref = compute_causal_smc(df.iloc[:cut], swing_length=swing_len, intraday=False)
 
-        # Every confirmed event must strictly obey confirmed_idx < len(series)
+        # Every confirmed event must strictly obey confirmed_idx < len(series) and use confirmed_date
         for ev in res_full["bos_events"]:
             self.assertLess(ev["confirmed_idx"], len(df))
             self.assertGreaterEqual(ev["confirmed_idx"], ev["broken_idx"])
+            self.assertEqual(ev["date"], ev["confirmed_date"])
         for ev in res_pref["bos_events"]:
             self.assertLess(ev["confirmed_idx"], cut)
 
@@ -105,6 +106,13 @@ class TestCausalSMC(unittest.TestCase):
         self.assertTrue(np.isfinite(res["latest_vol_delta"]))
         self.assertGreater(len(res["vwap_series"]), 0)
         self.assertGreater(len(res["vol_delta_series"]), 0)
+
+    def test_intraday_chart_time_is_os_timezone_independent(self) -> None:
+        ts_naive = pd.Timestamp("2026-12-18 09:15:00")
+        ts_ist = pd.Timestamp("2026-12-18 09:15:00", tz="Asia/Kolkata")
+        expected_utc = int(pd.Timestamp("2026-12-18 09:15:00", tz="UTC").timestamp())
+        self.assertEqual(_chart_time(ts_naive, intraday=True), expected_utc)
+        self.assertEqual(_chart_time(ts_ist, intraday=True), expected_utc)
 
 
 if __name__ == "__main__":

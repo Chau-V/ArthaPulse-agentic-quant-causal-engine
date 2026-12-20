@@ -225,12 +225,20 @@ def extract_anomaly_features(
     lows = df["low"].to_numpy(dtype=float)
 
     rets = np.diff(closes) / np.maximum(closes[:-1], 1e-6)
-    ret_std = float(np.std(rets[-30:])) if len(rets) >= 5 else 0.015
+    # Strictly prior-window scale estimation (exclude current bar [-1]) to prevent self-masking.
+    prior_rets = rets[-31:-1] if len(rets) > 1 else np.array([], dtype=float)
+    ret_std = float(np.std(prior_rets)) if len(prior_rets) >= 5 else 0.015
     last_ret = float(rets[-1]) if len(rets) else 0.0
     abs_ret_z = min(8.0, abs(last_ret) / max(ret_std, 0.004))
 
-    tr = highs[-14:] - lows[-14:]
-    atr = float(np.mean(tr)) if len(tr) else max(highs[-1] - lows[-1], 1e-6)
+    # True Range includes overnight gaps: max(H-L, |H-prev_C|, |L-prev_C|) over prior 14 bars.
+    prev_closes = closes[:-1]
+    tr_all = np.maximum(
+        highs[1:] - lows[1:],
+        np.maximum(np.abs(highs[1:] - prev_closes), np.abs(lows[1:] - prev_closes)),
+    )
+    prior_tr = tr_all[-15:-1] if len(tr_all) > 1 else np.array([], dtype=float)
+    atr = float(np.mean(prior_tr)) if len(prior_tr) >= 3 else max(highs[-1] - lows[-1], 1e-6)
     range_atr = min(5.0, (highs[-1] - lows[-1]) / max(atr, 1e-6))
 
     rng = max(highs[-1] - lows[-1], 1e-6)
@@ -313,7 +321,8 @@ def compute_21_sector_matrix(
                 if st.get("_daily_df") is not None and len(st["_daily_df"]) >= 35
             ]
             if member_series:
-                combined = pd.concat(member_series, axis=1).ffill().bfill().mean(axis=1) * 1000.0
+                # Forward-fill only (avoid backfilling newly listed prices into earlier dates).
+                combined = pd.concat(member_series, axis=1).ffill().mean(axis=1) * 1000.0
                 df = pd.DataFrame({"close": combined})
                 source_tag = "Constituents"
 
@@ -388,7 +397,7 @@ def compute_21_sector_matrix(
                 logger.debug("Sector RRG skip %s: %s", key, exc)
 
         # Composite flow intensity for heatmap color & sector river ranking
-        if rec["flow_score"] == 0.0:
+        if not members:
             rec["flow_score"] = round(
                 rec["change_1d_pct"] * 12.0 + rec["rrg_score"] * 2.5, 1
             )

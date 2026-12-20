@@ -17,7 +17,7 @@ import pandas as pd
 
 from arthapulse.cache_utils import SingleFlightCache, atomic_read_json, atomic_write_json
 from arthapulse.engine import _execute_symbol_tasks
-from serve_engine import app
+from serve_engine import _resolve_yf_symbol, _validate_slice, app
 
 
 def _call_asgi(path: str, headers: dict[str, str] | None = None) -> tuple[int, dict[str, str], dict]:
@@ -188,6 +188,23 @@ class TestStageAConcurrency(unittest.TestCase):
             self.assertEqual(hdrs_s.get("x-cache"), "HIT")
             self.assertEqual(hdrs_s.get("x-request-id"), "trace-abc")
             self.assertEqual(body_s, fake_snap)
+
+    def test_symbol_aliases_and_slice_validation(self) -> None:
+        self.assertEqual(_resolve_yf_symbol("NSEI"), "^NSEI")
+        self.assertEqual(_resolve_yf_symbol("NIFTY_FUT"), "^NSEI")
+        self.assertEqual(_resolve_yf_symbol("BANKNIFTY_FUT"), "^NSEBANK")
+        self.assertEqual(_resolve_yf_symbol("FINNIFTY_FUT"), "NIFTY_FIN_SERVICE.NS")
+        self.assertEqual(_resolve_yf_symbol("MIDCPNIFTY_FUT"), "NIFTYMIDCAP150.NS")
+        self.assertEqual(_resolve_yf_symbol("BSESN"), "^BSESN")
+
+        self.assertEqual(
+            _validate_slice("INVALID", "BOGUS_UNIV", "99m"),
+            ("Equity Cash", "NIFTY 50", "1D"),
+        )
+        self.assertEqual(
+            _validate_slice("Equity Cash", "NIFTY 100", "15m"),
+            ("Equity Cash", "NIFTY 100", "15m"),
+        )
 
 
 if __name__ == "__main__":

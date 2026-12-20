@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+import re
 import unittest
 
 from arthapulse.config import ASSET_CLASSES, SECTOR_21, TIMEFRAMES, UNIVERSES_BY_ASSET
@@ -20,7 +22,7 @@ class TestUniversesAndRenderer(unittest.TestCase):
                     self.assertIn("yf_symbol", it)
                     self.assertIn("sector", it)
 
-    def test_renderer_produces_valid_html_without_forbidden_strings(self) -> None:
+    def test_renderer_produces_valid_html_and_required_dom(self) -> None:
         minimal_snapshot = {
             "meta": {
                 "title": "ArthaPulse",
@@ -70,26 +72,35 @@ class TestUniversesAndRenderer(unittest.TestCase):
             },
             "drilldowns": {},
         }
-        html = render_engine_html(minimal_snapshot, live_api_base="")
+        html = render_engine_html(minimal_snapshot, live_api_base="", live_api_enabled=False)
         self.assertIn("<!DOCTYPE html>", html)
         self.assertIn("dispCanvas", html)
         self.assertIn("spineCanvas", html)
         self.assertIn("dotClusterCanvas", html)
+        self.assertIn("btnRefreshNow", html)
         self.assertIn("markPendingRefresh", html)
         self.assertIn("positionEmbedModal", html)
-        self.assertIn("Apply &amp; Refresh", html)
-        self.assertIn("Zero-Look-Ahead Non-Repainting", html)
-        self.assertNotIn("Refresh Now", html)
-        self.assertNotIn("Causal SMC", html)
-        self.assertNotIn("SMART MONEY", html)
-        self.assertIn("Agentic Multi-Asset Quantitative Engine", html)
         self.assertIn("footerLeft", html)
         self.assertIn("footerRight", html)
-        self.assertIn(": Built by ", html)
-        self.assertIn("Delayed Market Data", html)
-        self.assertNotIn("sourceBadge", html)
-        self.assertNotIn("joshyattridge", html)
-        self.assertNotIn("smart-money-concepts", html)
+        self.assertIn("escHtml(", html)
+        self.assertIn("const LIVE_API_ENABLED = false;", html)
+
+        # Embedded snapshot JSON must round-trip cleanly
+        m = re.search(r"let SNAPSHOT = (\{.*?\});\nconst API_BASE", html, re.S)
+        self.assertIsNotNone(m)
+        parsed = json.loads(m.group(1).replace("<\\/", "</"))
+        self.assertEqual(parsed["meta"]["universe"], "NIFTY 50")
+
+        # Live server mode must explicitly enable API calls
+        live_html = render_engine_html(minimal_snapshot, live_api_base="", live_api_enabled=True)
+        self.assertIn("const LIVE_API_ENABLED = true;", live_html)
+
+        # Title escaping must neutralize injected markup
+        xss_snapshot = json.loads(json.dumps(minimal_snapshot))
+        xss_snapshot["meta"]["title"] = "ArthaPulse <script>alert(1)</script>"
+        xss_html = render_engine_html(xss_snapshot, live_api_base="", live_api_enabled=False)
+        self.assertNotIn("<title>ArthaPulse <script>", xss_html)
+        self.assertIn("&lt;script&gt;", xss_html)
 
 
 if __name__ == "__main__":

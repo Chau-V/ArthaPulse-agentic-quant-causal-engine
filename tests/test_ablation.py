@@ -15,6 +15,7 @@ class TestCausalAblationBenchmark(unittest.TestCase):
         self.assertGreater(la["prefix_truncations_evaluated"], 0)
         self.assertEqual(la["causal_prefix_violations"], 0)
         self.assertEqual(la["causal_violation_pct"], 0.0)
+        self.assertEqual(la["fvg_prefix_violations"], 0)
         self.assertGreater(la["noncausal_mutated_prefixes"], 0)
         self.assertEqual(ml["cross_section_n"], 8)
         self.assertGreater(ml["anomalies_flagged"], 0)

@@ -12,7 +12,7 @@ ArthaPulse is an applied AI research and distributed ML systems engine investiga
 
 ArthaPulse serves as an applied research testbed for **non-anticipative, reproducible quantitative intelligence** in non-stationary financial markets, structured around three testable hypotheses:
 
-- **RQ1 — Non-Anticipative Filtration vs. Look-Ahead Repainting:** Standard market-structure indicators rely on centered rolling windows (`.shift(-L)`), causing historical pivots and breaks to mutate retroactively as future bars arrive. Does a strict $\mathcal{F}_t$-measurable bar-close wrapper (`_causal_swings`, `_causal_bos_choch`, confirmed FVG/OB/liquidity) achieve **0.0%** prefix-truncation violation without sacrificing structural recall?
+- **RQ1 — Non-Anticipative Filtration vs. Look-Ahead Repainting:** Standard market-structure indicators rely on centered rolling windows (`.shift(-L)`), causing historical pivots and breaks to mutate retroactively as future bars arrive. Does a strict $\mathcal{F}_t$-measurable bar-close wrapper (`_causal_swings`, `_causal_bos_choch`, and confirmed FVGs) achieve **0.0%** prefix-truncation violation without sacrificing structural recall — and where do wrapped third-party `ob` / `liquidity` routines still leak retroactively?
 - **RQ2 — Unsupervised Cross-Sectional Microstructure Discovery:** Can a 6-dimensional ATR- and MAD-normalized feature vector scored via cross-sectional IsolationForest reliably isolate multi-feature institutional participation shocks without supervised label leakage or single-metric volume fragility?
 - **RQ3 — Neuro-Symbolic Agent-Tool Decoupling:** Does isolating agentic skill orchestration ([.agents/skills/](.agents/skills/)) behind deterministic Python `--json` numerical engines prevent LLM arithmetic and time-series hallucination?
 
@@ -24,7 +24,7 @@ The Phase 1 quantitative engine is grounded in three core statistical and machin
 
 - **Non-Anticipative Filtration ($\mathcal{F}_t$):** Structural state updates depend strictly on information realized up to bar close $t$, eliminating forward-window look-ahead bias common in centered extremum detectors.
 - **Robust Non-Parametric Scale Estimation:** Normal-consistent Median Absolute Deviation ($1.4826 \cdot \text{MAD}$) computed strictly over prior trailing bars prevents outlier volume spikes from masking themselves (Rousseeuw & Croux, 1993).
-- **Unsupervised Tree-Based Anomaly Isolation:** Cross-sectional IsolationForest isolates rare multi-dimensional institutional flow regimes in $O(N \log N)$ without requiring labeled ground-truth targets (Liu, Ting & Zhou, 2008).
+- **Unsupervised Tree-Based Anomaly Isolation:** Cross-sectional IsolationForest isolates rare multi-dimensional institutional flow regimes without requiring labeled ground-truth targets, with training complexity $O(t \cdot \psi \log \psi)$ ($\psi = \min(256, N)$) and scoring $O(N \cdot t \log \psi)$ (Liu, Ting & Zhou, 2008).
 
 ---
 
@@ -93,7 +93,7 @@ flowchart LR
 Conventional swing/structure implementations rely on centered rolling extrema (`.shift(-L)`), which retroactively repaint past pivots and structure breaks when future candles arrive. [causal_smc.py](arthapulse/causal_smc.py) enforces strict **bar-close temporal invariance**:
 
 - **Causal Swing Detection (`_causal_swings`):** A pivot at bar $t$ depends solely on $[t - L, t + L]$ ($L = 5$ daily, $L = 4$ intraday), becomes observable strictly at confirmation index $c_{\text{swing}}(t) = t + L$, and remains immutable once confirmed (never erased by subsequent same-polarity extrema).
-- **Confirmed Structural Events (`_causal_bos_choch`, FVG, OB, Liquidity):** BOS/CHoCH breaks are evaluated strictly left-to-right across already-confirmed swings (`confirmed_idx = max(broken_idx, c_swing)`), FVGs confirm at $c_{\text{fvg}}(t) = t + 1$ with strictly forward mitigation where $m > c_{\text{fvg}}(t)$, Order Blocks activate strictly after trigger break confirmation, and Liquidity Pools sweep forward only.
+- **Confirmed Structural Events (`_causal_bos_choch`, FVG, OB, Liquidity):** BOS/CHoCH breaks are evaluated strictly left-to-right across already-confirmed swings (`confirmed_idx = max(broken_idx, c_swing)`), exposing both `broken_date` and `confirmed_date` (with `confirmed_date` as the observable signal timestamp). FVGs confirm at $c_{\text{fvg}}(t) = t + 1$; mitigation/sweep checks invalidate any zone breached before or at confirmation to prevent stale "active" zones. Intraday timestamps serialize deterministically across host OS timezones (Windows IST and Linux UTC). Residual retroactive pruning inside upstream `ob` / `liquidity` routines is explicitly quantified in [scripts/evaluate_causal_ablation.py](scripts/evaluate_causal_ablation.py) rather than hidden.
 - **Intraday & Order-Flow Microstructure:** Computes session/rolling VWAP, signed Volume Delta ($\text{CLV} \times V_t$), PDH/PDL & ORH/ORL reference levels, and normalized percentage distances (ST/OB/FVG/LIQ).
 
 **Prefix Equivalence Invariant** (verified in [tests/test_causal_smc.py](tests/test_causal_smc.py)): For any prefix truncation $k < T$ of an OHLCV series $X_{1:T}$, an observable event $e$ satisfies
@@ -111,14 +111,14 @@ To surface abnormal institutional participation without supervised label leakage
 ```
 
 - **Feature Vector ($\mathbf{x}_i \in \mathbb{R}^6$):**
-  1. `abs_ret_z`: Volatility-normalized absolute return ($|r_t| / \max(\sigma_{30}, 0.004)$, capped at $8.0$).
+  1. `abs_ret_z`: Prior-window volatility-normalized absolute return ($|r_t| / \max(\sigma_{30,\text{prior}}, 0.004)$, excluding bar $t$ to prevent self-masking, capped at $8.0$).
   2. `mad_vol_z`: Prior-window Robust MAD Volume Z-Score.
-  3. `range_atr`: Intrabar high-low range normalized by 14-bar ATR (capped at $5.0$).
+  3. `range_atr`: Intrabar high-low range normalized by prior 14-bar True Range ATR (excluding bar $t$, capped at $5.0$).
   4. `clv`: Close Location Value $\frac{2C_t - H_t - L_t}{H_t - L_t} \in [-1, 1]$.
-  5. `gap_atr`: Overnight opening gap $|O_t - C_{t-1}|$ normalized by ATR (capped at $5.0$).
+  5. `gap_atr`: Overnight opening gap $|O_t - C_{t-1}|$ normalized by prior 14-bar True Range ATR (capped at $5.0$).
   6. `delivery_delta`: Day-over-day change in NSE delivery percentage (scaled by $10$).
 
-- **Output:** Min-max normalized 0–100 `anomaly_score` from `-decision_function(X)` and `is_anomaly` flag (with a deterministic MAD Z-score fallback when universe size $N < 6$).
+- **Output:** Relative min-max normalized 0–100 `anomaly_score` from `-decision_function(X)` within the current cross-section and `is_anomaly` flag (with a deterministic MAD Z-score fallback when universe size $N < 6$). Because `contamination=0.14` and min-max scaling operate per batch, scores rank relative unusualness within the cross-section rather than absolute historical tail probabilities.
 
 ### 3. Robust Non-Parametric Statistics & Exhaustion Modeling
 
@@ -157,14 +157,17 @@ To verify theoretical guarantees on real non-stationary equities rather than syn
 
 | Benchmark Dimension | Centered Baseline (`swing_highs_lows`) | ArthaPulse Causal + ML Engine |
 | --- | --- | --- |
-| **Prefix-Truncation Repaint Rate (600 checks)** | **94.67%** (568 / 600 prefixes mutated) | **0.0%** (0 / 600 violations) |
-| **Symbols Exhibiting Historical Repainting (N=50)** | **100.0%** (50 / 50 equities) | **0.0%** (0 / 50 equities) |
-| **Cross-Sectional IsolationForest Separation (N=50, 14.0% flagged)** | — | Mean &#124;MAD Vol Z&#124;: **8.59** (anomaly) vs. **0.82** (normal) · Mean &#124;Ret Z&#124;: **2.02** vs. **0.52** |
-| **Single-Pass Pipeline Latency (50 symbols)** | — | Causal Structure + Features: **7.44 s** · IsolationForest: **358.06 ms** · Warm Cache + Render: **125.9 ms** |
+| **Prefix-Truncation Repaint Rate — Swings & BOS/CHoCH (600 checks)** | **94.67%** (568 / 600 prefixes mutated) | **0.0%** (0 / 600 violations) |
+| **Symbols Exhibiting Swing Repainting (N=50)** | **100.0%** (50 / 50 equities) | **0.0%** (0 / 50 equities) |
+| **Zone-Level Prefix Audit (600 checks, raw pre-sliced)** | — | FVG: **0 / 600 (0.0%)** · Upstream OB: **107 / 600 (17.8%)** · Upstream LIQ: **29 / 600 (4.8%)** |
+| **IsolationForest Internal Feature Separation (N=50, 7 flagged / 14.0%)** | — | Mean &#124;MAD Vol Z&#124;: **7.70** (anomaly) vs. **0.54** (normal) · Mean &#124;Ret Z&#124;: **2.23** vs. **0.53** |
+| **Single-Pass Pipeline Latency (50 symbols)** | — | Causal Structure + Features: **1.771 s** · IsolationForest: **129.66 ms** · Warm Cache + Render: **26.4 ms** |
+
+*Methodological note:* Mean `|MAD Vol Z|` and `|Ret Z|` above are **internal feature-separation sanity checks** (not external label accuracy, since both features are model inputs). The zone-level audit explicitly surfaces residual retroactive pruning inside upstream `ob` / `liquidity` routines so Phase 2 can replace them with a fully causal bar-by-bar state machine.
 
 ### Algorithmic Complexity & Measured Latency
-- **Time Complexity:** `_causal_swings` and `_causal_bos_choch` run in single-pass **$O(N \cdot T)$** time across $N$ instruments and $T$ bars (avoiding naive $O(N \cdot T^2)$ prefix re-evaluation), while cross-sectional IsolationForest (`n_estimators=120`) scales at **$O(N \log N)$** for $N \in [50, 150]$.
-- **End-to-End Inference Speed:** Cold 1D NIFTY 50 scan executes in ~9s, multi-TF batch preload (1D + 1H + 15m across all 53 benchmark + equity symbols) executes in ~21s, and warm disk-cached rendering completes in **125.9 ms**.
+- **Time Complexity:** `_causal_swings` and `_causal_bos_choch` run in single-pass **$O(N \cdot T \cdot L)$** time across $N$ instruments, $T$ bars, and constant pivot radius $L \in \{4, 5\}$ (linear **$O(N \cdot T)$** for fixed $L$, avoiding naive $O(N \cdot T^2)$ prefix re-evaluation). Cross-sectional IsolationForest (`n_estimators=120`) trains in **$O(t \cdot \psi \log \psi)$** ($\psi = \min(256, N)$) and scores in **$O(N \cdot t \log \psi)$** (effectively $O(N \log N)$ for $N \le 256$).
+- **End-to-End Inference Speed:** Cold 1D NIFTY 50 scan executes in ~9s, multi-TF batch preload (1D + 1H + 15m across all 53 benchmark + equity symbols) executes in ~21s, and warm disk-cached rendering completes in **26.4 ms**.
 
 ---
 
@@ -177,7 +180,7 @@ To verify theoretical guarantees on real non-stationary equities rather than syn
 | **Non-Parametric Outliers** | Prior-window 60-bar MAD Volume Z-score + cross-sectional IsolationForest | Captures multi-dimensional flow anomalies under heavy-tailed equity volume |
 | **Automated Institutional Feeds** | NSDL FPI, nselib OI/delivery/bulk deals, BSE actions cached to data/institutional_cache.json | Eliminates manual CSV uploads with graceful offline/rate-limit fallback |
 | **Multi-Surface Delivery** | Static Batch Pipeline ([run_pipeline.py](run_pipeline.py)), Starlette/Uvicorn Server ([serve_engine.py](serve_engine.py)), Streamlit ([streamlit_app.py](streamlit_app.py)), Jupyter ([arthapulse_lab.ipynb](arthapulse_lab.ipynb)), GitHub Actions ([deploy.yml](.github/workflows/deploy.yml)) | One `run_radar` snapshot pipeline ([engine.py](arthapulse/engine.py)) powers research, local live server, and cloud deployments |
-| **Empirical Caveats** | Uses public yfinance feeds + current index constituents; post-close delivery-% / FPI feeds act as contextual overlays on intraday views | Built for EOD/intraday swing intelligence rather than tick-level execution; multi-year backtests should adjust for survivorship bias and reporting-lag alignment |
+| **Empirical Caveats (Phase 1)** | Public `yfinance` feeds + current index constituents; single-day cross-sectional IsolationForest (min-max relative scores); upstream `ob` / `liquidity` residual pruning measured above; DII cash flow & BSE corporate actions degrade gracefully to `null`/`[]` when public endpoints are unavailable | Built for EOD/intraday swing research rather than tick-level execution; Phase 2 targets native causal OB/Liquidity state machines, historical `N × T` panel anomaly baselines with log-volume / time-of-day normalization, and survivorship-adjusted walk-forward backtests |
 
 ---
 
@@ -193,11 +196,11 @@ To verify theoretical guarantees on real non-stationary equities rather than syn
 ## Reproducible Unit Tests & CI
 
 Deterministic, offline-safe unit tests live in [tests/](tests/):
-- [tests/test_causal_smc.py](tests/test_causal_smc.py): Proves prefix equivalence (`_causal_swings`, `_causal_bos_choch`, FVG), short-series boundary safety, and VWAP / Volume Delta validity.
-- [tests/test_quant_ml.py](tests/test_quant_ml.py): Verifies self-bar exclusion & outlier resistance in `compute_mad_volume_zscore`, 6-D feature extraction, cross-sectional IsolationForest shock detection, and displacement polarity.
-- [tests/test_universes_and_renderer.py](tests/test_universes_and_renderer.py): Verifies multi-asset offline `resolve_universe` and `render_engine_html` structural & hygiene assertions.
-- [tests/test_ablation.py](tests/test_ablation.py): Verifies zero causal prefix violations and IsolationForest cross-sectional flagging via `run_ablation(offline=True)`.
-- [tests/test_stage_a_concurrency.py](tests/test_stage_a_concurrency.py): Verifies atomic JSON I/O under concurrent readers/writers, 10-thread single-flight coalescing & cooldown, parallel symbol task determinism, and ASGI `/health` & `/ready` headers.
+- [tests/test_causal_smc.py](tests/test_causal_smc.py): Proves prefix equivalence (`_causal_swings`, `_causal_bos_choch`, FVG), `confirmed_date` consistency, OS-timezone-independent intraday timestamps, short-series safety, and VWAP / Volume Delta validity.
+- [tests/test_quant_ml.py](tests/test_quant_ml.py): Verifies self-bar exclusion & outlier resistance in `compute_mad_volume_zscore`, gap-aware True Range & zero self-masking in `extract_anomaly_features`, cross-sectional IsolationForest shock detection, and displacement polarity.
+- [tests/test_universes_and_renderer.py](tests/test_universes_and_renderer.py): Verifies multi-asset offline `resolve_universe`, required DOM/JSON round-trip integrity, explicit static-vs-live API flag, and HTML/XSS escaping in `render_engine_html`.
+- [tests/test_ablation.py](tests/test_ablation.py): Verifies zero causal prefix violations across swings, BOS/CHoCH, and FVGs plus IsolationForest cross-sectional flagging via `run_ablation(offline=True)`.
+- [tests/test_stage_a_concurrency.py](tests/test_stage_a_concurrency.py): Verifies atomic JSON I/O under concurrent readers/writers, 10-thread single-flight coalescing & cooldown, parallel symbol task determinism, symbol-alias & slice allowlist validation, and ASGI `/health` & `/ready` headers.
 - [tests/test_stage_b_distributed.py](tests/test_stage_b_distributed.py): Verifies Redis distributed locks & token release, shared cache hits, `ARQ` worker job lifecycle, `/metrics` Prometheus exposition, and `503` degraded readiness checks using `fakeredis`.
 
 Every push to main and every 15-minute NSE market-hours run in [.github/workflows/deploy.yml](.github/workflows/deploy.yml) executes `python -m unittest discover -s tests -v` before generating and deploying GitHub Pages.

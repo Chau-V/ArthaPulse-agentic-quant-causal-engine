@@ -8,6 +8,7 @@ import asyncio
 import json
 import logging
 import os
+import re
 import socket
 import sys
 import threading
@@ -24,7 +25,13 @@ from starlette.responses import HTMLResponse, JSONResponse, Response
 from starlette.routing import Route
 
 from arthapulse.cache_utils import SingleFlightCache, atomic_read_json
-from arthapulse.config import INSTITUTIONAL_CACHE_PATH, SNAPSHOT_CACHE_PATH
+from arthapulse.config import (
+    ASSET_CLASSES,
+    INSTITUTIONAL_CACHE_PATH,
+    SNAPSHOT_CACHE_PATH,
+    TIMEFRAMES,
+    UNIVERSES_BY_ASSET,
+)
 from arthapulse.distributed import DistributedBackend, drilldown_key, snapshot_key
 from arthapulse.engine import build_symbol_drilldown, run_radar
 from arthapulse.institutional_feeds import get_institutional_context
@@ -52,6 +59,49 @@ _SNAPSHOT_CACHE = SingleFlightCache(ttl_sec=_CACHE_TTL_SEC, cooldown_sec=_REFRES
 _DRILLDOWN_CACHE = SingleFlightCache(ttl_sec=_CACHE_TTL_SEC, cooldown_sec=5.0)
 _DISTRIBUTED = DistributedBackend()
 _LOCAL_JOBS: dict[str, dict[str, Any]] = {}
+_MAX_LOCAL_JOBS = 200
+_LOCAL_JOB_TTL_SEC = 3600.0
+_SYMBOL_RE = re.compile(r"^[A-Z0-9^._=&-]{1,24}$")
+
+_YF_SYMBOL_ALIASES: dict[str, str] = {
+    "NIFTY": "^NSEI",
+    "NSEI": "^NSEI",
+    "NIFTY_FUT": "^NSEI",
+    "BANKNIFTY": "^NSEBANK",
+    "NSEBANK": "^NSEBANK",
+    "BANKNIFTY_FUT": "^NSEBANK",
+    "SENSEX": "^BSESN",
+    "BSESN": "^BSESN",
+    "FINNIFTY": "NIFTY_FIN_SERVICE.NS",
+    "NIFTY_FIN_SERVICE": "NIFTY_FIN_SERVICE.NS",
+    "FINNIFTY_FUT": "NIFTY_FIN_SERVICE.NS",
+    "MIDCPNIFTY": "NIFTYMIDCAP150.NS",
+    "MIDCPNIFTY_FUT": "NIFTYMIDCAP150.NS",
+}
+
+
+def _validate_slice(asset_class: str, universe: str, timeframe: str) -> tuple[str, str, str]:
+    ac = asset_class if asset_class in ASSET_CLASSES else "Equity Cash"
+    valid_univs = UNIVERSES_BY_ASSET[ac]
+    uv = universe if universe in valid_univs else valid_univs[0]
+    tf = timeframe if timeframe in TIMEFRAMES else "1D"
+    return ac, uv, tf
+
+
+def _prune_local_jobs() -> None:
+    now = time.time()
+    expired = [
+        jid
+        for jid, st in _LOCAL_JOBS.items()
+        if st.get("status") in ("completed", "failed")
+        and (now - float(st.get("_created_ts", now))) > _LOCAL_JOB_TTL_SEC
+    ]
+    for jid in expired:
+        _LOCAL_JOBS.pop(jid, None)
+    if len(_LOCAL_JOBS) > _MAX_LOCAL_JOBS:
+        oldest = sorted(_LOCAL_JOBS.items(), key=lambda kv: float(kv[1].get("_created_ts", 0.0)))
+        for jid, _st in oldest[: len(_LOCAL_JOBS) - _MAX_LOCAL_JOBS]:
+            _LOCAL_JOBS.pop(jid, None)
 
 
 def _log_event(event: str, **fields: Any) -> None:
@@ -116,31 +166,31 @@ def _get_snapshot(
 
 
 def _resolve_yf_symbol(symbol: str) -> str:
-    if symbol == "NIFTY":
-        return "^NSEI"
-    if symbol == "BANKNIFTY":
-        return "^NSEBANK"
-    if symbol == "SENSEX":
-        return "^BSESN"
-    if "." in symbol or "=" in symbol or "^" in symbol:
-        return symbol
-    return f"{symbol}.NS"
+    sym = symbol.upper().strip()
+    if sym in _YF_SYMBOL_ALIASES:
+        return _YF_SYMBOL_ALIASES[sym]
+    if "." in sym or "=" in sym or "^" in sym:
+        return sym
+    return f"{sym}.NS"
 
 
-def _get_drilldown_with_status(symbol: str) -> tuple[dict[str, Any], str]:
+def _get_drilldown_with_status(symbol: str, timeframe: str | None = None) -> tuple[dict[str, Any], str]:
+    tf_norm = timeframe if timeframe in TIMEFRAMES else None
     yf_symbol = _resolve_yf_symbol(symbol)
+    cache_key = symbol if (tf_norm is None or tf_norm in ("1D", "1H", "15m")) else f"{symbol}:{tf_norm}"
 
     def _compute() -> dict[str, Any]:
         inst_ctx = get_institutional_context(False)
         return build_symbol_drilldown(
             symbol,
             yf_symbol,
-            {"display": symbol, "sector": "", "price": None, "change_pct": 0.0},
+            {"display": symbol, "sector": "", "price": None, "change_pct": None},
             inst_ctx,
             None,
+            requested_timeframe=tf_norm,
         )
 
-    return _DRILLDOWN_CACHE.get_or_run(symbol, _compute, force_refresh=False)
+    return _DRILLDOWN_CACHE.get_or_run(cache_key, _compute, force_refresh=False)
 
 
 class RequestTelemetryMiddleware(BaseHTTPMiddleware):
@@ -225,27 +275,31 @@ async def _async_get_snapshot(
             await _DISTRIBUTED.release_lock(lock_name, token)
 
 
-async def _async_get_drilldown(symbol: str) -> tuple[dict[str, Any], str]:
+async def _async_get_drilldown(symbol: str, timeframe: str | None = None) -> tuple[dict[str, Any], str]:
+    tf_norm = timeframe if timeframe in TIMEFRAMES else None
+    d_key_name = symbol if (tf_norm is None or tf_norm in ("1D", "1H", "15m")) else f"{symbol}:{tf_norm}"
     if _DISTRIBUTED.enabled:
-        r_key = drilldown_key(symbol)
+        r_key = drilldown_key(d_key_name)
         cached = await _DISTRIBUTED.get_json(r_key)
         if cached is not None:
             record_cache("drilldown", "REDIS_HIT")
             return cached, "REDIS_HIT"
-        payload, status = await asyncio.to_thread(_get_drilldown_with_status, symbol)
+        payload, status = await asyncio.to_thread(_get_drilldown_with_status, symbol, tf_norm)
         await _DISTRIBUTED.set_json(r_key, payload, ttl_sec=max(60, int(_CACHE_TTL_SEC)))
         record_cache("drilldown", status)
         return payload, status
 
-    payload, status = await asyncio.to_thread(_get_drilldown_with_status, symbol)
+    payload, status = await asyncio.to_thread(_get_drilldown_with_status, symbol, tf_norm)
     record_cache("drilldown", status)
     return payload, status
 
 
 async def homepage(request) -> HTMLResponse:
-    asset_class = request.query_params.get("asset_class", "Equity Cash")
-    universe = request.query_params.get("universe", "NIFTY 50")
-    timeframe = request.query_params.get("timeframe", "1D")
+    asset_class, universe, timeframe = _validate_slice(
+        request.query_params.get("asset_class", "Equity Cash"),
+        request.query_params.get("universe", "NIFTY 50"),
+        request.query_params.get("timeframe", "1D"),
+    )
     try:
         snap, cache_status = await asyncio.wait_for(
             _async_get_snapshot(asset_class, universe, timeframe, False),
@@ -253,14 +307,16 @@ async def homepage(request) -> HTMLResponse:
         )
     except TimeoutError:
         return HTMLResponse("<h1>504 Gateway Timeout</h1><p>Snapshot scan exceeded deadline.</p>", status_code=504)
-    html = render_engine_html(snap, live_api_base="")
+    html = render_engine_html(snap, live_api_base="", live_api_enabled=True)
     return HTMLResponse(html, headers={"X-Cache": cache_status})
 
 
 async def api_snapshot(request) -> JSONResponse:
-    asset_class = request.query_params.get("asset_class", "Equity Cash")
-    universe = request.query_params.get("universe", "NIFTY 50")
-    timeframe = request.query_params.get("timeframe", "1D")
+    asset_class, universe, timeframe = _validate_slice(
+        request.query_params.get("asset_class", "Equity Cash"),
+        request.query_params.get("universe", "NIFTY 50"),
+        request.query_params.get("timeframe", "1D"),
+    )
     refresh = request.query_params.get("refresh", "0") == "1"
     try:
         snap, cache_status = await asyncio.wait_for(
@@ -273,10 +329,13 @@ async def api_snapshot(request) -> JSONResponse:
 
 
 async def api_drilldown(request) -> JSONResponse:
-    symbol = request.query_params.get("symbol", "NIFTY").upper()
+    symbol = request.query_params.get("symbol", "NIFTY").upper().strip()
+    if not _SYMBOL_RE.fullmatch(symbol):
+        return JSONResponse({"error": "Invalid symbol"}, status_code=400)
+    timeframe = request.query_params.get("timeframe")
     try:
         payload, cache_status = await asyncio.wait_for(
-            _async_get_drilldown(symbol),
+            _async_get_drilldown(symbol, timeframe),
             timeout=_ROUTE_TIMEOUT_SEC,
         )
     except TimeoutError:
@@ -296,9 +355,11 @@ async def _run_local_bg_job(job_id: str, asset_class: str, universe: str, timefr
 
 
 async def api_jobs_scan(request) -> JSONResponse:
-    asset_class = request.query_params.get("asset_class", "Equity Cash")
-    universe = request.query_params.get("universe", "NIFTY 50")
-    timeframe = request.query_params.get("timeframe", "1D")
+    asset_class, universe, timeframe = _validate_slice(
+        request.query_params.get("asset_class", "Equity Cash"),
+        request.query_params.get("universe", "NIFTY 50"),
+        request.query_params.get("timeframe", "1D"),
+    )
     refresh = request.query_params.get("refresh", "0") == "1"
     record_job_enqueued(asset_class, universe, timeframe)
 
@@ -306,6 +367,7 @@ async def api_jobs_scan(request) -> JSONResponse:
         state = await _DISTRIBUTED.enqueue_scan_job(asset_class, universe, timeframe, refresh)
         return JSONResponse(state, status_code=202)
 
+    _prune_local_jobs()
     job_id = uuid.uuid4().hex[:16]
     state = {
         "job_id": job_id,
@@ -315,10 +377,12 @@ async def api_jobs_scan(request) -> JSONResponse:
         "timeframe": timeframe,
         "force_refresh": refresh,
         "mode": "standalone",
+        "_created_ts": time.time(),
     }
     _LOCAL_JOBS[job_id] = state
     asyncio.create_task(_run_local_bg_job(job_id, asset_class, universe, timeframe, refresh))
-    return JSONResponse(state, status_code=202)
+    public_state = {k: v for k, v in state.items() if not k.startswith("_")}
+    return JSONResponse(public_state, status_code=202)
 
 
 async def api_job_status(request) -> JSONResponse:
@@ -331,7 +395,7 @@ async def api_job_status(request) -> JSONResponse:
     state = _LOCAL_JOBS.get(job_id)
     if state is None:
         return JSONResponse({"error": "Job not found", "job_id": job_id}, status_code=404)
-    return JSONResponse(state)
+    return JSONResponse({k: v for k, v in state.items() if not k.startswith("_")})
 
 
 async def health(_request) -> JSONResponse:

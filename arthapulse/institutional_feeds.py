@@ -321,10 +321,10 @@ def _fetch_delivery_snapshot(existing_map: dict[str, Any], existing_date: str | 
     return out, latest_iso
 
 
-def _fetch_deals_and_ban() -> tuple[list[dict[str, Any]], list[str]]:
+def _fetch_deals_and_ban() -> tuple[list[dict[str, Any]], list[str] | None]:
     """Fetch recent bulk/block deals and F&O ban list via nselib."""
     deals: list[dict[str, Any]] = []
-    ban_list: list[str] = []
+    ban_list: list[str] | None = None
     try:
         import nselib.capital_market as cm
         import nselib.derivatives as dv
@@ -372,31 +372,13 @@ def _fetch_deals_and_ban() -> tuple[list[dict[str, Any]], list[str]]:
 
 
 def _fetch_bse_corp_actions(timeout: int = 8) -> list[dict[str, Any]]:
-    """Fetch upcoming BSE corporate actions (bonus/split/dividend) from api.bseindia.com."""
-    try:
-        url = "https://api.bseindia.com/BseIndiaAPI/api/DefaultData/w?Type=FII"
-        r = requests.get(
-            url,
-            headers={**STD_HEADERS, "Referer": "https://www.bseindia.com/"},
-            timeout=timeout,
-        )
-        if r.status_code != 200:
-            return []
-        data = r.json()
-        if not isinstance(data, list):
-            return []
-        out = []
-        for item in data[:40]:
-            out.append(
-                {
-                    "symbol": str(item.get("short_name", "")).strip().upper(),
-                    "ex_date": str(item.get("Ex_date", "")).strip(),
-                    "purpose": str(item.get("Purpose", "")).strip(),
-                }
-            )
-        return out
-    except Exception:
-        return []
+    """Placeholder corporate-actions hook; returns [] cleanly until a verified public endpoint is configured.
+
+    Previously queried BSE's DefaultData/w?Type=FII endpoint, which does not serve corporate
+    actions and silently returned empty records. Returning [] explicitly avoids wasted requests.
+    """
+    _ = timeout
+    return []
 
 
 def _fetch_india_vix() -> dict[str, Any] | None:
@@ -474,8 +456,6 @@ def _compute_flow_summary(cache: dict[str, Any]) -> dict[str, Any]:
         same_day_abs = round(min(200.0, max(0.0, 100.0 * dii_net / abs(fii_net))), 1)
     elif fii_20d < 0 and dii_20d > 0:
         same_day_abs = round(min(200.0, 100.0 * dii_20d / abs(fii_20d)), 1)
-    elif fii_net is not None and fii_net >= 0 and (dii_net or 0) >= 0:
-        same_day_abs = 100.0
     else:
         same_day_abs = None
 
@@ -530,6 +510,9 @@ def _compute_flow_summary(cache: dict[str, Any]) -> dict[str, Any]:
         "fii_streak_dir": fii_streak_dir,
         "fii_20d_net_cr": round(fii_20d, 2) if win20 else None,
         "dii_20d_net_cr": round(dii_20d, 2) if win20 else None,
+        "fii_history_days": len(win20),
+        "dii_cash_available": dii_net is not None,
+        "corp_actions_status": "available" if cache.get("corporate_actions") else "unavailable",
         "usdinr": nsdl.get("usdinr"),
         "nsdl_fpi": nsdl,
         "oi_date": latest_oi.get("date"),
@@ -574,7 +557,9 @@ def _safe_future_result(fut: Any, label: str, default: Any, timeout: float = 22.
 def get_institutional_context(refresh: bool = True, force: bool = False) -> dict[str, Any]:
     """Fetch live institutional feeds concurrently with rolling atomic cache and single-flight guard."""
     cache = _load_cache()
-    if cache.get("updated_at") and (not refresh or (not force and _is_cache_fresh(cache))):
+    if not refresh:
+        return _compute_flow_summary(cache)
+    if cache.get("updated_at") and not force and _is_cache_fresh(cache):
         return _compute_flow_summary(cache)
 
     with _INST_REFRESH_LOCK:

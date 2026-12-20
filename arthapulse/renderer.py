@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import html as html_lib
 import json
 from pathlib import Path
 from typing import Any
@@ -11,12 +12,16 @@ def render_engine_html(
     snapshot: dict[str, Any],
     live_api_base: str = "",
     embed_mode: bool = False,
+    live_api_enabled: bool | None = None,
 ) -> str:
     """Render the complete ArthaPulse interactive quantitative engine HTML."""
     snap_json = json.dumps(snapshot, ensure_ascii=False).replace("</", "<\\/")
     api_base_js = json.dumps(live_api_base)
     embed_js = "true" if embed_mode else "false"
-    title = snapshot.get("meta", {}).get("title", "ArthaPulse")
+    # Explicit flag prevents static GitHub Pages builds from issuing 404 /api/* fetches.
+    live_api_flag = bool(live_api_base) if live_api_enabled is None else bool(live_api_enabled)
+    live_api_js = "true" if live_api_flag else "false"
+    title = html_lib.escape(str(snapshot.get("meta", {}).get("title", "ArthaPulse")))
 
     return f"""<!DOCTYPE html>
 <html lang="en">
@@ -602,7 +607,11 @@ body.embed-mode .modal-box {{ max-height: 720px; margin-top: 24px; }}
 let SNAPSHOT = {snap_json};
 const API_BASE = {api_base_js};
 const EMBED_MODE = {embed_js};
+const LIVE_API_ENABLED = {live_api_js};
 if (EMBED_MODE) document.body.classList.add("embed-mode");
+function escHtml(v) {{
+  return String(v ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+}}
 let committedRefreshMode = "manual";
 let committedIntervalSec = 60;
 let lastClickPageY = 180;
@@ -1551,10 +1560,10 @@ function renderInstitutionalTables() {{
   document.getElementById("dealsTable").innerHTML =
     `<thead><tr><th>Type</th><th>Symbol</th><th>Side</th><th>Value</th><th>Client</th></tr></thead><tbody>` +
     (deals.length ? deals.map(d => `<tr>
-      <td>${{d.kind}}</td><td><strong>${{d.symbol}}</strong></td>
-      <td class="${{d.side==='BUY'?'up':'dn'}}">${{d.side}}</td>
+      <td>${{escHtml(d.kind)}}</td><td><strong>${{escHtml(d.symbol)}}</strong></td>
+      <td class="${{d.side==='BUY'?'up':'dn'}}">${{escHtml(d.side)}}</td>
       <td>₹${{fmtNum(d.value_cr,1)}} Cr</td>
-      <td style="color:var(--muted);">${{(d.client||"").slice(0,26)}}</td>
+      <td style="color:var(--muted);">${{escHtml((d.client||"").slice(0,26))}}</td>
     </tr>`).join("") : `<tr><td colspan="5" style="color:var(--muted);">No recent bulk/block deals cached.</td></tr>`) + `</tbody>`;
 
   document.getElementById("oiDateBadge").textContent = `OI: ${{inst.oi_date || "Latest"}}`;
@@ -1585,7 +1594,7 @@ function showTooltip(ev, encoded) {{
       <div>Delivery %: <strong>${{d.deliv !== null && d.deliv !== undefined ? d.deliv + "%" : "—"}}</strong> ${{d.deliv_d ? "(" + (d.deliv_d > 0 ? "+" : "") + d.deliv_d + "% DoD)" : ""}}</div>
       <div>Exhaustion Climax: <strong>${{d.climax}}/100</strong></div>
       ${{d.deal ? `<div>Bulk/Block Net: <strong>${{fmtCr(d.deal)}}</strong></div>` : ""}}
-      ${{d.corp ? `<div style="color:#fbbf24;">Corp Action: ${{d.corp.purpose}} (${{d.corp.ex_date}})</div>` : ""}}
+      ${{d.corp ? `<div style="color:#fbbf24;">Corp Action: ${{escHtml(d.corp.purpose)}} (${{escHtml(d.corp.ex_date)}})</div>` : ""}}
     </div>`;
   tip.style.display = "block";
   tip.style.left = Math.min(window.innerWidth - 280, ev.clientX + 14) + "px";
@@ -1595,7 +1604,7 @@ function hideTooltip() {{ document.getElementById("cardTooltip").style.display =
 
 // ---------------- Drill-Down Modal ----------------
 function isLiveApiAvailable() {{
-  return Boolean(!EMBED_MODE && (API_BASE || window.location.protocol.startsWith("http")));
+  return Boolean(!EMBED_MODE && LIVE_API_ENABLED);
 }}
 
 function markPendingRefresh() {{
@@ -1888,7 +1897,7 @@ function wireEvents() {{
   document.getElementById("selAsset").addEventListener("change", () => {{
     const asset = document.getElementById("selAsset").value;
     const univs = SNAPSHOT.meta.universes_by_asset[asset] || [];
-    document.getElementById("selUniverse").innerHTML = univs.map(u => `<option value="${{u}}">${{u}}</option>`).join("");
+    document.getElementById("selUniverse").innerHTML = univs.map(u => `<option value="${{escHtml(u)}}">${{escHtml(u)}}</option>`).join("");
     handleControlChange();
   }});
   document.getElementById("selUniverse").addEventListener("change", handleControlChange);
@@ -1986,10 +1995,16 @@ def write_engine_html(
     out_path: str | Path,
     live_api_base: str = "",
     embed_mode: bool = False,
+    live_api_enabled: bool | None = None,
 ) -> Path:
     """Render and write the interactive engine HTML view to disk using UTF-8."""
     dest = Path(out_path)
     dest.parent.mkdir(parents=True, exist_ok=True)
-    html = render_engine_html(snapshot, live_api_base=live_api_base, embed_mode=embed_mode)
+    html = render_engine_html(
+        snapshot,
+        live_api_base=live_api_base,
+        embed_mode=embed_mode,
+        live_api_enabled=live_api_enabled,
+    )
     dest.write_text(html, encoding="utf-8")
     return dest

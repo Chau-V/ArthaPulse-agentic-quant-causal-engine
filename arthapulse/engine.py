@@ -14,7 +14,7 @@ import pandas as pd
 
 from . import __author__, __subtitle__, __title__, __version__
 from .cache_utils import atomic_write_text
-from .causal_smc import compute_causal_smc
+from .causal_smc import _chart_time, compute_causal_smc
 from .config import (
     ASSET_CLASSES,
     BENCHMARKS,
@@ -61,9 +61,7 @@ def _build_candles_payload(df: pd.DataFrame, intraday: bool, limit: int = 120) -
     sub = df.tail(limit)
     out = []
     for ts, r in sub.iterrows():
-        t = int(ts.timestamp()) if (intraday and isinstance(ts, pd.Timestamp)) else (
-            ts.strftime("%Y-%m-%d") if isinstance(ts, pd.Timestamp) else str(ts)
-        )
+        t = _chart_time(ts, intraday)
         out.append(
             {
                 "time": t,
@@ -84,10 +82,12 @@ def _assemble_drilldown(
     inst_ctx: dict[str, Any],
     preloaded_dfs: dict[str, pd.DataFrame],
     bar_limit: int = 120,
+    extra_timeframes: tuple[str, ...] = (),
 ) -> dict[str, Any]:
     """Assemble candlestick + causal market structure + sidebar metrics from available DataFrames."""
     tfs_out: dict[str, Any] = {}
-    for tf in ("1D", "1H", "15m"):
+    tf_order = list(dict.fromkeys(("1D", "1H", "15m", *extra_timeframes)))
+    for tf in tf_order:
         df = preloaded_dfs.get(tf)
         if df is None or df.empty:
             continue
@@ -107,6 +107,7 @@ def _assemble_drilldown(
             "orh": smc_res["orh"],
             "orl": smc_res["orl"],
             "latest_vwap": smc_res["latest_vwap"],
+            "vwap_is_volume_weighted": smc_res.get("vwap_is_volume_weighted", True),
             "latest_vol_delta": smc_res["latest_vol_delta"],
             "structure": smc_res["latest_structure"],
             "structure_label": smc_res["latest_structure_label"],
@@ -118,6 +119,15 @@ def _assemble_drilldown(
             "st_dist_pct": smc_res["st_dist_pct"],
         }
 
+    price = meta_info.get("price")
+    change_pct = meta_info.get("change_pct")
+    daily_df = preloaded_dfs.get("1D")
+    if price is None and daily_df is not None and not daily_df.empty:
+        last_c = float(daily_df["close"].iloc[-1])
+        prev_c = float(daily_df["close"].iloc[-2]) if len(daily_df) >= 2 else last_c
+        price = round(last_c, 2)
+        change_pct = round(((last_c / prev_c) - 1.0) * 100.0, 2) if prev_c > 0 else 0.0
+
     deliv = inst_ctx.get("delivery_by_symbol", {}).get(symbol, {})
     deals = inst_ctx.get("deals_by_symbol", {}).get(symbol, {})
     return {
@@ -125,8 +135,8 @@ def _assemble_drilldown(
         "yf_symbol": yf_symbol,
         "display": meta_info.get("display", symbol),
         "sector": meta_info.get("sector", ""),
-        "price": meta_info.get("price"),
-        "change_pct": meta_info.get("change_pct"),
+        "price": price,
+        "change_pct": change_pct,
         "unit": meta_info.get("unit", "INR"),
         "mad_vol_z": meta_info.get("mad_vol_z", 0.0),
         "anomaly_score": meta_info.get("anomaly_score", 0),
@@ -150,15 +160,20 @@ def build_symbol_drilldown(
     meta_info: dict[str, Any],
     inst_ctx: dict[str, Any],
     preloaded_dfs: dict[str, pd.DataFrame] | None = None,
+    requested_timeframe: str | None = None,
 ) -> dict[str, Any]:
-    """Build 15m / 1H / 1D interactive candlestick + causal market structure + 4-section sidebar payload."""
+    """Build 15m / 1H / 1D (+ optional requested TF) interactive candlestick & sidebar payload."""
     preloaded_dfs = dict(preloaded_dfs or {})
-    for tf in ("1D", "1H", "15m"):
+    tfs_to_fetch = list(dict.fromkeys(("1D", "1H", "15m", *( (requested_timeframe,) if requested_timeframe in TIMEFRAMES else () ))))
+    for tf in tfs_to_fetch:
         if tf not in preloaded_dfs:
             fetched = batch_download_ohlcv([yf_symbol], timeframe=tf)
             if yf_symbol in fetched:
                 preloaded_dfs[tf] = fetched[yf_symbol]
-    return _assemble_drilldown(symbol, yf_symbol, meta_info, inst_ctx, preloaded_dfs, bar_limit=120)
+    extra = (requested_timeframe,) if requested_timeframe in TIMEFRAMES and requested_timeframe not in ("1D", "1H", "15m") else ()
+    return _assemble_drilldown(
+        symbol, yf_symbol, meta_info, inst_ctx, preloaded_dfs, bar_limit=120, extra_timeframes=extra
+    )
 
 
 def _compute_conviction_and_score(
@@ -233,11 +248,14 @@ def _analyze_instrument_task(
     close_now = float(df_active["close"].iloc[-1])
     open_now = float(df_active["open"].iloc[-1])
     if intraday_mode and df_daily is not None and len(df_daily) >= 2:
-        prev_close = (
-            float(df_daily["close"].iloc[-2])
-            if df_daily.index[-1].date() == df_active.index[-1].date()
-            else float(df_daily["close"].iloc[-1])
-        )
+        d_last = df_daily.index[-1].date()
+        a_last = df_active.index[-1].date()
+        if d_last == a_last:
+            prev_close = float(df_daily["close"].iloc[-2])
+        elif d_last < a_last:
+            prev_close = float(df_daily["close"].iloc[-1])
+        else:
+            prev_close = float(df_active["close"].iloc[-2]) if len(df_active) >= 2 else close_now
     else:
         prev_close = float(df_active["close"].iloc[-2]) if len(df_active) >= 2 else close_now
     chg_pct = round(((close_now / prev_close) - 1.0) * 100.0, 2) if prev_close > 0 else 0.0
@@ -508,11 +526,17 @@ def run_radar(
         if bdf_tf is None or len(bdf_tf) < 15:
             continue
         price_now = float(bdf_tf["close"].iloc[-1])
-        prev_c = (
-            float(bdf_daily["close"].iloc[-2])
-            if (bdf_daily is not None and len(bdf_daily) >= 2 and intraday_mode)
-            else float(bdf_tf["close"].iloc[-2])
-        )
+        if intraday_mode and bdf_daily is not None and len(bdf_daily) >= 2:
+            bd_last = bdf_daily.index[-1].date()
+            bt_last = bdf_tf.index[-1].date()
+            if bd_last == bt_last:
+                prev_c = float(bdf_daily["close"].iloc[-2])
+            elif bd_last < bt_last:
+                prev_c = float(bdf_daily["close"].iloc[-1])
+            else:
+                prev_c = float(bdf_tf["close"].iloc[-2])
+        else:
+            prev_c = float(bdf_tf["close"].iloc[-2])
         chg = round(((price_now / prev_c) - 1.0) * 100.0, 2) if prev_c > 0 else 0.0
         bsmc = compute_causal_smc(bdf_tf, swing_length=swing_len, intraday=intraday_mode)
         b_disp = compute_displacement_curve(bdf_tf, points=24)
@@ -602,6 +626,9 @@ def run_radar(
             "fii_streak_dir": inst_ctx.get("fii_streak_dir"),
             "fii_20d_net_cr": inst_ctx.get("fii_20d_net_cr"),
             "dii_20d_net_cr": inst_ctx.get("dii_20d_net_cr"),
+            "fii_history_days": inst_ctx.get("fii_history_days", 0),
+            "dii_cash_available": inst_ctx.get("dii_cash_available", False),
+            "corp_actions_status": inst_ctx.get("corp_actions_status", "unavailable"),
             "usdinr": inst_ctx.get("usdinr"),
             "oi_date": inst_ctx.get("oi_date"),
             "fii_idx_fut_long_pct": inst_ctx.get("fii_idx_fut_long_pct"),

@@ -287,10 +287,10 @@ def resolve_universe(asset_class: str, universe_name: str, use_live: bool = True
 
     if asset_class == "Futures":
         idx_proxies = [
-            {"symbol": "NIFTY_FUT", "yf_symbol": "^NSEI", "display": "NIFTY FUT PROXY", "sector": "BANK", "is_fno": True, "unit": "PTS"},
+            {"symbol": "NIFTY_FUT", "yf_symbol": "^NSEI", "display": "NIFTY FUT PROXY", "sector": "INDEX", "is_fno": True, "unit": "PTS"},
             {"symbol": "BANKNIFTY_FUT", "yf_symbol": "^NSEBANK", "display": "BANKNIFTY FUT PROXY", "sector": "BANK", "is_fno": True, "unit": "PTS"},
             {"symbol": "FINNIFTY_FUT", "yf_symbol": "NIFTY_FIN_SERVICE.NS", "display": "FINNIFTY FUT PROXY", "sector": "FINSERV", "is_fno": True, "unit": "PTS"},
-            {"symbol": "MIDCPNIFTY_FUT", "yf_symbol": "NIFTYMIDCAP150.NS", "display": "MIDCAP FUT PROXY", "sector": "INFRA", "is_fno": True, "unit": "PTS"},
+            {"symbol": "MIDCPNIFTY_FUT", "yf_symbol": "NIFTYMIDCAP150.NS", "display": "MIDCAP FUT PROXY", "sector": "INDEX", "is_fno": True, "unit": "PTS"},
         ]
         if universe_name == "NIFTY 50":
             base = [_equity_item(x["symbol"], x["sector"]) for x in n50 if x["symbol"] in fno_set]

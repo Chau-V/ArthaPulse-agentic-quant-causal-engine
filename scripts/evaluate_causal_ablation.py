@@ -81,6 +81,49 @@ def _causal_event_signatures(df: pd.DataFrame, swing_length: int) -> tuple[set[A
     return swings, bos
 
 
+def _raw_zone_signatures(df: pd.DataFrame, swing_length: int) -> dict[str, set[Any]]:
+    """Extract raw pre-sliced FVG, OB, and Liquidity zone signatures directly for prefix testing."""
+    w = df[["open", "high", "low", "close", "volume"]].reset_index(drop=True)
+    n = len(w)
+    sw, _sc = _causal_swings(w, swing_length=swing_length)
+
+    fvg_set: set[Any] = set()
+    try:
+        fvg_df = smc.smc.fvg(w, join_consecutive=False)
+        for i in range(1, n - 1):
+            fv = fvg_df["FVG"].iloc[i]
+            if pd.notna(fv) and fv != 0:
+                fvg_set.add((i, int(fv), round(float(fvg_df["Top"].iloc[i]), 2), round(float(fvg_df["Bottom"].iloc[i]), 2), i + 1))
+    except Exception:
+        pass
+
+    ob_set: set[Any] = set()
+    try:
+        ob_df = smc.smc.ob(w, sw, close_mitigation=False)
+        for i in range(n):
+            ov = ob_df["OB"].iloc[i]
+            if pd.notna(ov) and ov != 0:
+                ob_set.add((i, int(ov), round(float(ob_df["Top"].iloc[i]), 2), round(float(ob_df["Bottom"].iloc[i]), 2)))
+    except Exception:
+        pass
+
+    liq_set: set[Any] = set()
+    try:
+        liq_df = smc.smc.liquidity(w, sw, range_percent=0.015)
+        for i in range(n):
+            lv = liq_df["Liquidity"].iloc[i]
+            if pd.notna(lv) and lv != 0:
+                end_raw = liq_df["End"].iloc[i]
+                end_idx = int(end_raw) if pd.notna(end_raw) else i
+                c_idx = max(i + swing_length, end_idx + swing_length)
+                if c_idx < n:
+                    liq_set.add((i, int(lv), round(float(liq_df["Level"].iloc[i]), 2), c_idx))
+    except Exception:
+        pass
+
+    return {"fvgs": fvg_set, "order_blocks": ob_set, "liquidity_pools": liq_set}
+
+
 def measure_repainting_ablation(
     ohlcv_map: dict[str, pd.DataFrame],
     swing_length: int = 5,
@@ -90,6 +133,9 @@ def measure_repainting_ablation(
     total_prefixes = 0
     noncausal_mutated_prefixes = 0
     causal_violations = 0
+    fvg_violations = 0
+    ob_violations = 0
+    liq_violations = 0
     symbols_with_noncausal_repaint = 0
     symbols_checked = 0
 
@@ -100,6 +146,7 @@ def measure_repainting_ablation(
         n = len(df)
         full_centered = _extract_centered_swings(df, swing_length)
         full_swings, full_bos = _causal_event_signatures(df, swing_length)
+        full_zones = _raw_zone_signatures(df, swing_length)
         sym_repainted = False
 
         for k in range(n - lookback_prefixes, n):
@@ -117,6 +164,16 @@ def measure_repainting_ablation(
             if sub_swings != exp_swings or sub_bos != exp_bos:
                 causal_violations += 1
 
+            sub_zones = _raw_zone_signatures(sub, swing_length)
+            exp_fvgs = {z for z in full_zones["fvgs"] if z[4] < k}
+            exp_liqs = {z for z in full_zones["liquidity_pools"] if z[3] < k}
+            if sub_zones["fvgs"] != exp_fvgs:
+                fvg_violations += 1
+            if not sub_zones["order_blocks"].issubset(full_zones["order_blocks"]):
+                ob_violations += 1
+            if sub_zones["liquidity_pools"] != exp_liqs:
+                liq_violations += 1
+
         if sym_repainted:
             symbols_with_noncausal_repaint += 1
 
@@ -130,6 +187,9 @@ def measure_repainting_ablation(
         "noncausal_symbol_repaint_pct": round(100.0 * symbols_with_noncausal_repaint / denom_s, 2),
         "causal_prefix_violations": causal_violations,
         "causal_violation_pct": round(100.0 * causal_violations / denom_p, 2),
+        "fvg_prefix_violations": fvg_violations,
+        "ob_prefix_violations": ob_violations,
+        "liquidity_prefix_violations": liq_violations,
     }
 
 
@@ -219,7 +279,8 @@ def main(argv: list[str] | None = None) -> int:
         )
         print(
             f"    - ArthaPulse Causal Prefix Violations:   {la['causal_prefix_violations']} "
-            f"({la['causal_violation_pct']}%)"
+            f"({la['causal_violation_pct']}%) | Zone audit: "
+            f"FVG={la['fvg_prefix_violations']}, OB={la['ob_prefix_violations']}, LIQ={la['liquidity_prefix_violations']}"
         )
         print(
             f"  IsolationForest Separation (N={ml['cross_section_n']}, flagged={ml['anomalies_flagged']} "

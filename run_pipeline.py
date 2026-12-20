@@ -9,6 +9,7 @@ import os
 import sys
 from pathlib import Path
 
+from arthapulse.cache_utils import atomic_write_text
 from arthapulse.config import ASSET_CLASSES, OUTPUT_DIR, TIMEFRAMES
 from arthapulse.engine import run_radar
 from arthapulse.renderer import write_engine_html
@@ -65,7 +66,7 @@ def main(argv: list[str] | None = None) -> int:
         timeframe=args.timeframe,
         refresh_institutional=not args.no_inst_refresh,
     )
-    out_path = write_engine_html(snapshot, args.out)
+    out_path = write_engine_html(snapshot, args.out, live_api_enabled=False)
     print(f"Thank you for using ArthaPulse ⭐ Please show your support by giving a star on the GitHub repository: {REPO_URL}")
     print(
         f"ArthaPulse pipeline output -> {out_path} | "
@@ -76,8 +77,7 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.json_out:
         jp = Path(args.json_out)
-        jp.parent.mkdir(parents=True, exist_ok=True)
-        jp.write_text(json.dumps(snapshot, indent=2, ensure_ascii=False), encoding="utf-8")
+        atomic_write_text(jp, json.dumps(snapshot, indent=2, ensure_ascii=False), encoding="utf-8")
         print(f"Snapshot JSON written to {jp}")
 
     return 0
