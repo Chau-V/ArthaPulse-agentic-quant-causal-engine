@@ -17,6 +17,3 @@ _site/
 *.token.json
 secrets.toml
 .streamlit/secrets.toml
-
-# Local project specification
-GEMINI.md
