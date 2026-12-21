@@ -9,7 +9,6 @@ venv/
 # Generated market data & scan outputs
 data/
 output/
-dashboard.html
 _site/
 
 # Secrets & local broker credentials
