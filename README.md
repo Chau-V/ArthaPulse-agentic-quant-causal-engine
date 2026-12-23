@@ -24,13 +24,14 @@ The Phase 1 quantitative engine is grounded in three core statistical and machin
 
 - **Non-Anticipative Filtration ($\mathcal{F}_t$):** Structural state updates depend strictly on information realized up to bar close $t$, eliminating forward-window look-ahead bias common in centered extremum detectors.
 - **Robust Non-Parametric Scale Estimation:** Normal-consistent Median Absolute Deviation ($1.4826 \cdot \text{MAD}$) computed strictly over prior trailing bars prevents outlier volume spikes from masking themselves (Rousseeuw & Croux, 1993).
-- **Unsupervised Tree-Based Anomaly Isolation:** Cross-sectional IsolationForest isolates rare multi-dimensional institutional flow regimes without requiring labeled ground-truth targets, with training complexity $O(t \cdot \psi \log \psi)$ ($\psi = \min(256, N)$) and scoring $O(N \cdot t \log \psi)$ (Liu, Ting & Zhou, 2008).
+- **Unsupervised Tree-Based Anomaly Isolation:** IsolationForest (primary: 5-D trained on trailing historical bars; fallback: 6-D cross-sectional when history is short) isolates rare multi-dimensional institutional flow regimes without requiring labeled ground-truth targets, with training complexity $O(t \cdot \psi \log \psi)$ ($\psi = \min(256, N_{\text{train}})$) and scoring $O(N \cdot t \log \psi)$ (Liu, Ting & Zhou, 2008).
 
 ---
 
 ## System Architecture
 
 ```mermaid
+%%{init: {'theme': 'base', 'themeVariables': {'primaryColor': '#f8fafc', 'primaryBorderColor': '#cbd5e1', 'primaryTextColor': '#0f172a', 'lineColor': '#64748b', 'clusterBkg': 'transparent', 'clusterBorder': '#cbd5e1'}}}%%
 flowchart LR
     subgraph Ingestion["1. Automated Data & Institutional Pipelines"]
         YF["yfinance OHLCV (auto_adjust=True)"]
@@ -162,12 +163,12 @@ To check these guarantees on real equities, [scripts/evaluate_causal_ablation.py
 | **Prefix-Truncation Violations — Swings & BOS/CHoCH** | **124 / 2,000** cuts (6.2%) changed an earlier pivot (28% of symbols); the library's forced first/last-bar pivots are excluded | **0** violations |
 | **Zone-Level Prefix Audit** (same 2,000 cuts, including mitigation `end_idx`) | — | Fair value gaps: **0** · Order blocks: **0** · Liquidity pools: **0** violations |
 | **Anomaly usefulness** | — | See the walk-forward study below (the earlier feature-separation check was circular and has been removed) |
-| **Single-Pass Pipeline Latency (50 symbols)** | — | **1y live** (`causal_audit_2026-12-23_143345.txt`): Structure+Features **1.378 s** · Cross-section IF **146.95 ms** · History IF **1,297.37 ms** · Warm render **195.2 ms** <br> **5y saved** (`2,000`-cut audit, pure-numpy FVG): Structure+Features **4.659 s** · Cross-section IF **141.38 ms** · History IF **2,714.45 ms** · Warm render **142.3 ms** |
+| **Single-Pass Pipeline Latency (50 symbols)** | — | **1y live** (`causal_audit_2026-12-23_143345.txt`): Structure+Features **1.378 s** · Cross-section IF **146.95 ms** · History IF **1,297.37 ms** · Warm render **195.2 ms** <br> **5y saved** (2,000-cut audit, pure-numpy FVG): Structure+Features **4.659 s** · Cross-section IF **141.38 ms** · History IF **2,714.45 ms** · Warm render **142.3 ms** |
 
 *Note:* the zone audit tests repainting (creation and mitigation timestamps) only, not whether zones are useful. Fair value gaps, order blocks, and liquidity pools are built append-only bar by bar; liquidity tolerance (0.5 × ATR) is an untuned design choice.
 
 ### Algorithmic Complexity & Measured Latency
-- **Time Complexity:** `_causal_swings` and `_causal_bos_choch` run in single-pass **$O(N \cdot T \cdot L)$** time across $N$ instruments, $T$ bars, and constant pivot radius $L \in \{4, 5\}$ (linear **$O(N \cdot T)$** for fixed $L$, avoiding naive $O(N \cdot T^2)$ prefix re-evaluation). Cross-sectional IsolationForest (`n_estimators=120`) trains in **$O(t \cdot \psi \log \psi)$** ($\psi = \min(256, N)$) and scores in **$O(N \cdot t \log \psi)$** (effectively $O(N \log N)$ for $N \le 256$).
+- **Time Complexity:** `_causal_swings` and `_causal_bos_choch` run in single-pass **$O(N \cdot T \cdot L)$** time across $N$ instruments, $T$ bars, and constant pivot radius $L \in \{4, 5\}$ (linear **$O(N \cdot T)$** for fixed $L$, avoiding naive $O(N \cdot T^2)$ prefix re-evaluation). IsolationForest trains in **$O(t \cdot \psi \log \psi)$** ($\psi = \min(256, N_{\text{train}})$, $t=200$ historical / $t=120$ cross-sectional fallback) and scores in **$O(N \cdot t \log \psi)$**.
 - **End-to-End Inference Speed** ([benchmark_2026-12-23_143648.txt](reports/benchmark_2026-12-23_143648.txt), includes Yahoo downloads): Cold 1D NIFTY 50 scan executes in **15.38 s**, warm median executes in **14.78 s** (range **14.57–15.38 s**, HTML page **5,590 KB**), and standalone page rendering completes in **82.4 ms**.
 
 ---
@@ -212,7 +213,8 @@ Recent period (from 2026-06-01, about 140 test days), 1-day: A +0.201 (+0.040 to
 - Intraday scores do not adjust for time of day.
 - Delivery change is not an anomaly feature, as it has no history.
 
-Reproduce: `python scripts/walk_forward_anomaly.py --prices data/snapshots/walk_forward_prices_2026-12-21_210837.csv.gz`
+Reproduce List A (50 stocks): `python scripts/walk_forward_anomaly.py --prices data/snapshots/walk_forward_prices_2026-12-21_210837.csv.gz`  
+Reproduce List C (preferred, 61 stocks): `python scripts/walk_forward_anomaly.py --prices data/snapshots/walk_forward_prices_2026-12-22_181234.csv.gz --membership reference/nifty50_membership_intervals.csv --from-date 2026-06-01 --exclude TRENT.NS TMPV.NS`
 
 ## Technical Specifications & Data Hygiene
 
@@ -223,7 +225,7 @@ Reproduce: `python scripts/walk_forward_anomaly.py --prices data/snapshots/walk_
 | **Non-Parametric Outliers** | Prior-window 60-bar MAD Volume Z-score + IsolationForest scored against past bars (cross-sectional fallback) | Captures multi-dimensional flow anomalies under heavy-tailed equity volume |
 | **Automated Institutional Feeds** | NSDL FPI and nselib OI/delivery/bulk deals cached to `data/institutional_cache.json` (BSE corporate-actions hook currently stubbed) | Eliminates manual CSV uploads with graceful offline/rate-limit fallback |
 | **Multi-Surface Delivery** | Static Batch Pipeline ([run_pipeline.py](run_pipeline.py)), Starlette/Uvicorn Server ([serve_engine.py](serve_engine.py)), Streamlit ([streamlit_app.py](streamlit_app.py)), Jupyter ([arthapulse_lab.ipynb](arthapulse_lab.ipynb)), GitHub Actions ([deploy.yml](.github/workflows/deploy.yml)) | One `run_radar` snapshot pipeline ([engine.py](arthapulse/engine.py)) powers research, local live server, and cloud deployments |
-| **Empirical Caveats (Phase 1)** | Public `yfinance` feeds + current index constituents; IsolationForest scored against past bars; no hold-out period yet (earlier single-day relative scores); DII cash flow & BSE corporate actions degrade gracefully to `null`/`[]` when public endpoints are unavailable | Built for EOD/intraday swing research rather than tick-level execution; Phase 2 targets log-volume / time-of-day normalization, a hold-out test period, and survivorship-adjusted walk-forward tests |
+| **Empirical Caveats (Phase 1)** | Public yfinance feeds; IsolationForest scored against trailing bars; no clean prospective hold-out period yet (List C uses point-in-time membership intervals, excluding delisted HDFC); DII cash flow & BSE corporate actions degrade gracefully to null / empty when public endpoints are unavailable | Built for EOD/intraday swing research rather than tick-level execution; Phase 2 targets log-volume / time-of-day normalization, a prospective hold-out test period, and stronger volatility baselines |
 
 ---
 
@@ -245,6 +247,7 @@ Deterministic, offline-safe unit tests live in [tests/](tests/):
 - [tests/test_ablation.py](tests/test_ablation.py): Verifies zero causal prefix violations across swings, BOS/CHoCH, and FVGs plus IsolationForest cross-sectional flagging via `run_ablation(offline=True)`.
 - [tests/test_stage_a_concurrency.py](tests/test_stage_a_concurrency.py): Verifies atomic JSON I/O under concurrent readers/writers, 10-thread single-flight coalescing & cooldown, parallel symbol task determinism, symbol-alias & slice allowlist validation, and ASGI `/health` & `/ready` headers.
 - [tests/test_stage_b_distributed.py](tests/test_stage_b_distributed.py): Verifies Redis distributed locks & token release, shared cache hits, `ARQ` worker job lifecycle, `/metrics` Prometheus exposition, and `503` degraded readiness checks using `fakeredis`.
+- Additional suites: [test_anomaly.py](tests/test_anomaly.py) (historical scoring & zero-volume `insufficient_data` guard), [test_properties.py](tests/test_properties.py) (Hypothesis random-series invariance), [test_zones.py](tests/test_zones.py) (FVG/OB/liquidity prefix checks), [test_forming_bar.py](tests/test_forming_bar.py), [test_stage_c_fixes.py](tests/test_stage_c_fixes.py), [test_stage_d.py](tests/test_stage_d.py), and [test_tracking_and_reports.py](tests/test_tracking_and_reports.py) (**48 tests total**).
 
 Every push to main and every 15-minute NSE market-hours run in [.github/workflows/deploy.yml](.github/workflows/deploy.yml) executes `python -m unittest discover -s tests -v` before generating and deploying GitHub Pages.
 
@@ -253,7 +256,7 @@ Every push to main and every 15-minute NSE market-hours run in [.github/workflow
 ## Tech Stack
 
 - **Core & Machine Learning:** Python 3.11+, pandas, numpy, scikit-learn (IsolationForest)
-- **Market & Institutional Feeds:** yfinance, nselib, bseindia, requests, BeautifulSoup4, lxml
+- **Market & Institutional Feeds:** yfinance, nselib, requests, BeautifulSoup4, lxml
 - **Agentic & Quantitative Architecture:** Modular Deterministic Skills ([.agents/skills/](.agents/skills/)), [causal_smc.py](arthapulse/causal_smc.py), [quant_ml.py](arthapulse/quant_ml.py), [engine.py](arthapulse/engine.py)
 - **Visualization & Interfaces:** Starlette + Uvicorn, Streamlit, TradingView Lightweight Charts (with HTML5 Canvas fallback), Jupyter Notebook ([arthapulse_lab.ipynb](arthapulse_lab.ipynb))
 - **Distributed Systems, Observability & CI/CD:** Redis, ARQ Async Worker Queue, Prometheus Metrics, Docker / Docker Compose (amd64 & arm64), GitHub Actions, [GitHub Pages](https://chau-v.github.io/ArthaPulse-agentic-quant-causal-engine/), [Streamlit Community Cloud](https://arthapulse-agentic-quant-causal-engine.streamlit.app/)
@@ -385,7 +388,6 @@ Add `--mlflow` to `scripts/walk_forward_anomaly.py`, `scripts/evaluate_causal_ab
 - Install the exact tested versions: `pip install -r requirements.txt -c requirements.lock.txt` (the lock file was generated for Python 3.11 and later; regenerate with `uv pip compile requirements.txt --python-version 3.11 --universal -o requirements.lock.txt`).
 - Developer tools: `pip install -r requirements-dev.txt`, then `ruff check .`, `mypy` (type-checks 45 files: the `arthapulse` package, the scripts, the tests, the seven skill scripts, `serve_engine.py`, `streamlit_app.py`, `run_pipeline.py` and `worker.py`). `python scripts/run_test_suite.py --with-checks --mlflow` runs the tests, Ruff and mypy together and records the result. A full list of tests and commands is in [docs/RUNBOOK.md](docs/RUNBOOK.md) and `python -m pytest -q`. The same checks run in `.github/workflows/ci.yml`.
 - `tests/test_properties.py` uses Hypothesis to generate many random price series and try to break the no-look-ahead rules.
-- Optional experiment tracking: `python scripts/walk_forward_anomaly.py --mlflow` logs settings and results to `mlruns.db`; view with `mlflow ui --backend-store-uri sqlite:///mlruns.db`.
 - The page's HTML, CSS and JavaScript live in `arthapulse/assets/`; `arthapulse/renderer.py` assembles them.
 
 ## Phase 2 Research Roadmap (Agentic MCP & Derivatives Microstructure)
@@ -393,7 +395,7 @@ Add `--mlflow` to `scripts/walk_forward_anomaly.py`, `scripts/evaluate_causal_ab
 Phase 2 extends ArthaPulse into **agentic Model Context Protocol (MCP) tool-use** and higher-dimensional **derivatives & cross-asset microstructure modeling**:
 
 - **Agentic Tool-Grounded Inference via MCP:** Integrate live broker MCP telemetry (e.g., Zerodha Kite MCP) as deterministic observation tools so agentic reasoning workflows ground liquidity, volatility, and regime diagnostics in streaming market state without numeric hallucination.
-- **Implied Volatility Surface & Option-Chain Tensor Features:** Expand the 6-D unsupervised IsolationForest feature space with strike-wise open-interest gradients, put-call skew, implied-volatility term structure, and gamma-exposure concentration metrics for non-stationary regime-shift detection.
+- **Implied Volatility Surface & Option-Chain Tensor Features:** Expand the 5-D point-in-time IsolationForest feature space with strike-wise open-interest gradients, put-call skew, implied-volatility term structure, and gamma-exposure concentration metrics for non-stationary regime-shift detection.
 - **Cross-Asset Basis & Carry Modeling:** Extend causal structure and anomaly scoring to live index/equity futures basis dynamics, term-structure roll yield, and INR-denominated commodity futures (MCX) cross-correlations.
 - **Empirical Validation & Leakage-Free Backtesting:** Benchmark causal vs. non-causal feature pipelines under realistic reporting lags, survivorship-adjusted constituent histories, and multi-horizon out-of-sample walk-forward evaluation.
 
