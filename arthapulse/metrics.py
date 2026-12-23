@@ -42,12 +42,12 @@ try:
 except ImportError:  # pragma: no cover - fallback if prometheus-client is absent
     PROMETHEUS_AVAILABLE = False
     CONTENT_TYPE_LATEST = "text/plain; version=0.0.4; charset=utf-8"
-    REGISTRY = None
-    HTTP_REQUESTS = None
-    HTTP_LATENCY = None
-    CACHE_EVENTS = None
-    SCAN_LATENCY = None
-    JOBS_ENQUEUED = None
+    REGISTRY = None  # type: ignore[assignment]
+    HTTP_REQUESTS = None  # type: ignore[assignment]
+    HTTP_LATENCY = None  # type: ignore[assignment]
+    CACHE_EVENTS = None  # type: ignore[assignment]
+    SCAN_LATENCY = None  # type: ignore[assignment]
+    JOBS_ENQUEUED = None  # type: ignore[assignment]
 
 
 def record_http(method: str, path: str, status: int, duration_sec: float) -> None:

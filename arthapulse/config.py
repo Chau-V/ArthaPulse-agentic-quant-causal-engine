@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
 DATA_DIR = ROOT_DIR / "data"
@@ -30,14 +31,14 @@ TIMEFRAME_YF_PARAMS = {
     "5m": {"interval": "5m", "period": "7d"},
 }
 
-BENCHMARKS = [
+BENCHMARKS: list[dict[str, Any]] = [
     {"key": "NIFTY", "label": "NIFTY 50", "yf": "^NSEI", "proxy": "NIFTYBEES.NS"},
     {"key": "BANKNIFTY", "label": "BANK NIFTY", "yf": "^NSEBANK", "proxy": "BANKBEES.NS"},
     {"key": "SENSEX", "label": "SENSEX", "yf": "^BSESN", "proxy": None},
 ]
 
 # Exact 21 NSE Sectoral & Thematic Matrix matching sector-rotation + Heatmap spec
-SECTOR_21 = [
+SECTOR_21: list[dict[str, Any]] = [
     {"key": "BANK", "label": "Nifty Bank", "yf": "^NSEBANK", "group": "financial"},
     {"key": "PVTBANK", "label": "Pvt Bank", "yf": "NIFTY_PVT_BANK.NS", "group": "financial"},
     {"key": "PSUBANK", "label": "PSU Bank", "yf": "^CNXPSUBANK", "group": "cyclical"},
@@ -61,7 +62,7 @@ SECTOR_21 = [
     {"key": "MEDIA", "label": "Nifty Media", "yf": "^CNXMEDIA", "group": "theme"},
 ]
 
-COMMODITIES_UNIVERSE = [
+COMMODITIES_UNIVERSE: list[dict[str, Any]] = [
     {"symbol": "GC=F", "display": "GOLD (COMEX)", "sector": "COMMODITY", "unit": "$/oz", "proxy": "GOLDBEES.NS"},
     {"symbol": "SI=F", "display": "SILVER (COMEX)", "sector": "COMMODITY", "unit": "$/oz", "proxy": "SILVERBEES.NS"},
     {"symbol": "CL=F", "display": "WTI CRUDE", "sector": "ENERGY", "unit": "$/bbl", "proxy": None},

@@ -1,0 +1,8 @@
+# Development tools (not needed to run the app)
+-r requirements.txt
+pytest>=8
+hypothesis>=6.100
+ruff>=0.6
+mypy>=1.10
+pandas-stubs
+mlflow>=3.0  # optional: experiment tracking for scripts/walk_forward_anomaly.py --mlflow

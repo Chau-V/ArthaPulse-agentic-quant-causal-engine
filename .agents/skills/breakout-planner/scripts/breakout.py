@@ -30,6 +30,7 @@ import json
 import math
 import sys
 from pathlib import Path
+from typing import Any
 
 SKILLS_DIR = Path(__file__).resolve().parents[2]
 
@@ -40,6 +41,7 @@ def _sibling(skill: str, script: str):
         return sys.modules[name]
     path = SKILLS_DIR / skill / "scripts" / f"{script}.py"
     spec = importlib.util.spec_from_file_location(name, path)
+    assert spec is not None and spec.loader is not None
     mod = importlib.util.module_from_spec(spec)
     sys.modules[name] = mod
     spec.loader.exec_module(mod)
@@ -121,7 +123,7 @@ def relative_strength(rows: list, bench: list) -> dict | None:
     pairs = [(r["close"], bmap[r["date"].date()]) for r in rows if r["date"].date() in bmap]
     if len(pairs) < 64:
         return None
-    out = {"matched_bars": len(pairs)}
+    out: dict[str, Any] = {"matched_bars": len(pairs)}
     for label, k in (("3m", 63), ("6m", 126), ("12m", 252)):
         if len(pairs) > k:
             s = pairs[-1][0] / pairs[-1 - k][0] - 1
@@ -211,8 +213,8 @@ def zigzag(h: list, lo: list, start: int, thr_pct: float):
     Returns (points, pending) where pending is the unconfirmed extreme still forming.
     """
     up, dn = 1 + thr_pct / 100, 1 - thr_pct / 100
-    pts = [["H", start, h[start]]]
-    cand = None
+    pts: list[list[Any]] = [["H", start, h[start]]]
+    cand: list[Any] | None = None
     for i in range(start + 1, len(h)):
         if pts[-1][0] == "H":
             if h[i] > pts[-1][2]:
@@ -249,7 +251,8 @@ def contractions(pts: list, pending, min_pending_depth: float = 1.5, pause_tol: 
         if (seq[-1][2] - pending[2]) / seq[-1][2] * 100 >= min_pending_depth:
             seq.append(tuple(pending))
             in_progress = True
-    out, last_high = [], seq[0]
+    out: list[Any] = []
+    last_high = seq[0]
     for k, (kind, i, p) in enumerate(seq):
         if kind == "H":
             last_high = (kind, i, p)
@@ -529,7 +532,7 @@ def build_plan(pivot: float, capital: float, risk_pct: float = 1.0, *, contracti
                         "pct_from_entry": (tp / limit - 1) * 100})
 
     # Circuit band from the previous close
-    band_info = None
+    band_info: dict[str, Any] | None = None
     if band is not None and prev_close:
         if band == 0:
             band_info = {"band_pct": 0, "upper": None, "lower": None}
@@ -851,7 +854,7 @@ def _run(a) -> int:
         return 0
 
     # scan
-    jobs = []
+    jobs: list[tuple[str, Any]] = []
     if a.csv_dir:
         d = Path(a.csv_dir)
         if not d.is_dir():

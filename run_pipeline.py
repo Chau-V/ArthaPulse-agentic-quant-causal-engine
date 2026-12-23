@@ -7,12 +7,14 @@ import argparse
 import json
 import os
 import sys
+import time
 from pathlib import Path
 
 from arthapulse.cache_utils import atomic_write_text
 from arthapulse.config import ASSET_CLASSES, OUTPUT_DIR, TIMEFRAMES
 from arthapulse.engine import run_radar
 from arthapulse.renderer import write_engine_html
+from arthapulse.tracking import log_run
 
 REPO_URL = os.environ.get(
     "ARTHAPULSE_REPO_URL",
@@ -58,15 +60,27 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="Use cached institutional feeds instead of fetching live",
     )
+    parser.add_argument("--mlflow", action="store_true", help="Log this scan (counts, regime, duration) to MLflow")
     args = parser.parse_args(argv)
 
+    t_start = time.perf_counter()
     snapshot = run_radar(
         asset_class=args.asset_class,
         universe=args.universe,
         timeframe=args.timeframe,
         refresh_institutional=not args.no_inst_refresh,
     )
+    scan_seconds = time.perf_counter() - t_start
     out_path = write_engine_html(snapshot, args.out, live_api_enabled=False)
+    if args.mlflow:
+        log_run(
+            "arthapulse-daily-scan",
+            {"asset_class": args.asset_class, "universe": args.universe, "timeframe": args.timeframe},
+            {"scan_seconds": scan_seconds, **snapshot["counts"],
+             **{f"price_check_{k}": v for k, v in snapshot["meta"].get("data_quality", {}).items() if isinstance(v, int)}},
+
+            tags={"last_bar_date": snapshot["meta"].get("last_bar_date", ""), "regime": snapshot.get("regime", {}).get("label", "")},
+        )
     print(f"Thank you for using ArthaPulse ⭐ Please show your support by giving a star on the GitHub repository: {REPO_URL}")
     print(
         f"ArthaPulse pipeline output -> {out_path} | "

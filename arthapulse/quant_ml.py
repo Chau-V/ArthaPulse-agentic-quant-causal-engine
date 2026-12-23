@@ -32,6 +32,8 @@ def _load_skill_script(skill_folder: str, script_name: str, module_alias: str):
         return sys.modules[module_alias]
     path = SKILLS_DIR / skill_folder / "scripts" / f"{script_name}.py"
     spec = importlib.util.spec_from_file_location(module_alias, path)
+    if spec is None or spec.loader is None:
+        raise ImportError(f"cannot load skill script {path}")
     mod = importlib.util.module_from_spec(spec)
     sys.modules[module_alias] = mod
     spec.loader.exec_module(mod)
@@ -42,7 +44,7 @@ def df_to_skill_rows(df: pd.DataFrame) -> list[dict[str, Any]]:
     """Convert an OHLCV DataFrame into the row-dict list expected by skill scripts."""
     rows: list[dict[str, Any]] = []
     for ts, r in df.iterrows():
-        dt = ts.to_pydatetime() if hasattr(ts, "to_pydatetime") else ts
+        dt: Any = ts.to_pydatetime() if hasattr(ts, "to_pydatetime") else ts
         if getattr(dt, "tzinfo", None) is not None:
             dt = dt.replace(tzinfo=None)
         rows.append(
@@ -56,6 +58,16 @@ def df_to_skill_rows(df: pd.DataFrame) -> list[dict[str, Any]]:
             }
         )
     return rows
+
+
+def equal_weight_index(closes: list[pd.Series], base: float = 1000.0) -> pd.Series:
+    """Equal-weight index built from average daily returns of the members that have data that day.
+
+    A stock that starts later joins without moving the index level (no artificial jump).
+    """
+    rets = pd.concat([c.astype(float).pct_change() for c in closes], axis=1)
+    avg = rets.mean(axis=1, skipna=True).fillna(0.0)
+    return base * (1.0 + avg).cumprod()
 
 
 def compute_market_regime(
@@ -104,11 +116,11 @@ def compute_market_regime(
     except Exception as exc:
         logger.warning("Regime compute fallback for %s: %s", name, exc)
         return {
-            "label": "Neutral",
+            "label": "Unavailable",
             "risk_score": 50,
             "exposure_ceiling_pct": 50,
             "max_new_positions": 2,
-            "stance": "Selective — verify structure before adding",
+            "stance": "Regime calculation failed; placeholder values, do not use",
             "dd_d25": 0,
             "dd_d5": 0,
             "ftd_state": "unknown",
@@ -122,20 +134,15 @@ def compute_market_regime(
 
 
 def compute_mad_volume_zscore(volumes: pd.Series, window: int = 60) -> float:
-    """Robust MAD Volume Z-Score on the latest bar: (V_t - median) / (1.4826 * MAD)."""
-    vals = volumes.dropna().to_numpy(dtype=float)
-    if len(vals) < 10:
+    """Robust MAD Volume Z-Score on the latest bar using the canonical prior-window series."""
+    if volumes is None or len(volumes) < 21:
         return 0.0
-    hist = vals[max(0, len(vals) - 1 - window) : -1]
-    hist = hist[hist > 0]
-    cur = float(vals[-1])
-    if len(hist) < 8 or cur <= 0:
+    from .anomaly import mad_volume_zscore_series
+
+    z = mad_volume_zscore_series(volumes, window=window, min_periods=20).iloc[-1]
+    if pd.isna(z) or not math.isfinite(float(z)):
         return 0.0
-    med = float(np.median(hist))
-    mad = float(np.median(np.abs(hist - med)))
-    scale = max(1.4826 * mad, 0.15 * med, 1.0)
-    z = (cur - med) / scale
-    return round(float(np.clip(z, -4.0, 12.0)), 2)
+    return round(float(z), 2)
 
 
 def compute_exhaustion_badge(df: pd.DataFrame, symbol: str, is_fno: bool) -> dict[str, Any]:
@@ -315,15 +322,13 @@ def compute_21_sector_matrix(
         source_tag = "Index"
         if (df is None or len(df) < 35) and key in by_sec_stocks:
             # Build equal-weighted member synthetic close series when Yahoo lacks index history
-            member_series = [
-                st["_daily_df"]["close"] / max(float(st["_daily_df"]["close"].iloc[0]), 1e-6)
+            member_closes = [
+                st["_daily_df"]["close"]
                 for st in by_sec_stocks[key]
                 if st.get("_daily_df") is not None and len(st["_daily_df"]) >= 35
             ]
-            if member_series:
-                # Forward-fill only (avoid backfilling newly listed prices into earlier dates).
-                combined = pd.concat(member_series, axis=1).ffill().mean(axis=1) * 1000.0
-                df = pd.DataFrame({"close": combined})
+            if member_closes:
+                df = pd.DataFrame({"close": equal_weight_index(member_closes)})
                 source_tag = "Constituents"
 
         members = by_sec_stocks.get(key, [])
@@ -355,8 +360,8 @@ def compute_21_sector_matrix(
             "bear_count": bear_members,
             "breadth_pct": round(100.0 * bull_members / len(members), 1) if members else 50.0,
             "change_1d_pct": avg_chg,
-            "return_1w_pct": avg_chg,
-            "return_1m_pct": avg_chg,
+            "return_1w_pct": None,
+            "return_1m_pct": None,
             "rel_3m_pct": 0.0,
             "rs_ratio": 100.0,
             "rs_momentum": 100.0,
@@ -384,8 +389,10 @@ def compute_21_sector_matrix(
                 }
                 ana = sec_mod.analyse_one(item, bench_pts, "daily", params)
                 if "skipped" not in ana:
-                    rec["return_1w_pct"] = round(ana["returns"].get("1W") or 0.0, 2)
-                    rec["return_1m_pct"] = round(ana["returns"].get("1M") or 0.0, 2)
+                    v = ana["returns"].get("1W")
+                    rec["return_1w_pct"] = None if v is None else round(v, 2)
+                    v = ana["returns"].get("1M")
+                    rec["return_1m_pct"] = None if v is None else round(v, 2)
                     rec["rel_3m_pct"] = round(ana["relative"].get("3M") or 0.0, 2)
                     rec["rs_ratio"] = round(ana["rs_ratio"] or 100.0, 2)
                     rec["rs_momentum"] = round(ana["rs_momentum"] or 100.0, 2)

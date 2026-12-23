@@ -41,6 +41,7 @@ import statistics
 import sys
 from datetime import date, datetime, timedelta
 from pathlib import Path
+from typing import Any
 
 
 class FlowError(Exception):
@@ -75,7 +76,8 @@ def indian(x, d=2, sign=False) -> str:
     neg = x < 0
     whole, _, frac = f"{abs(x):.{d}f}".partition(".")
     if len(whole) > 3:
-        head, tail, groups = whole[:-3], whole[-3:], []
+        head, tail = whole[:-3], whole[-3:]
+        groups: list[str] = []
         while len(head) > 2:
             groups.insert(0, head[-2:])
             head = head[:-2]
@@ -193,7 +195,7 @@ def parse_dates(values, order: str | None = None, what: str = "date") -> list:
         else:
             raise FlowError(f"{what}: ambiguous date {slash[0][4]!r} — could be day-first or month-first and "
                             f"no value in the column settles it; pass --date-format dmy|mdy or {DATE_FORMATS_HELP}")
-    out = []
+    out: list[Any] = []
     for kind, val in kinds:
         if kind is None:
             out.append(None)
@@ -310,7 +312,7 @@ def load_cash(path, order=None) -> tuple:
     dcol = next(i for i, h in enumerate(hn) if "date" in h)
     ccol = next((i for i, h in enumerate(hn) if h in ("category", "client type", "participant", "investor",
                                                          "investor type", "category of investor")), None)
-    cols = {}
+    cols: dict[Any, Any] = {}
     for i, h in enumerate(hn):
         if i in (dcol, ccol):
             continue
@@ -454,8 +456,8 @@ def current_streak(rows, key) -> dict:
 
 
 def record_streaks(rows, key) -> dict:
-    best = {"buying": None, "selling": None}
-    run = None
+    best: dict[str, Any] = {"buying": None, "selling": None}
+    run: dict[str, Any] | None = None
     for r in rows + [{"date": None, key: 0}]:
         v = r[key]
         side = "buying" if v and v > 0 else "selling" if v and v < 0 else None
@@ -493,7 +495,7 @@ def window_stats(sel, label, size, has_dii) -> dict:
     dii = sum(r["dii_net"] for r in sel) if has_dii else None
     return {"window": label, "sessions": len(sel), "complete": size is None or len(sel) >= size,
             "from": sel[0]["date"] if sel else None, "to": sel[-1]["date"] if sel else None,
-            "fii_net": fii, "dii_net": dii, "combined_net": fii + dii if has_dii else None,
+            "fii_net": fii, "dii_net": dii, "combined_net": fii + dii if (has_dii and dii is not None) else None,
             "absorption": absorption(sel, has_dii) if sel else None}
 
 
@@ -787,7 +789,7 @@ def load_participants(paths: list) -> tuple:
             raise FlowError(f"{p}: file or folder not found")
     if not files:
         raise FlowError("no participant-wise OI files could be read" + (f" ({notes[0]})" if notes else ""))
-    by_date = {}
+    by_date: dict[Any, Any] = {}
     for f in files:
         if f["note"]:
             notes.append(f["note"])
@@ -826,7 +828,7 @@ def positions(v: dict) -> dict:
             "total": _leg(v, "total_long", "total_short")}
 
 
-def activity(dl, ds) -> str:
+def activity(dl, ds) -> str | None:
     """Name the dominant leg of a day's change in long and short contracts."""
     if not dl and not ds:
         return "unchanged"
@@ -839,7 +841,8 @@ def activity(dl, ds) -> str:
 
 
 def check_totals(f) -> list:
-    data, out = f["data"], []
+    data = f["data"]
+    out: list[Any] = []
     tot = data.get("TOTAL")
     if not tot:
         return out
@@ -1373,7 +1376,9 @@ def _finish(a):
 
 def analyse_deals(deals, top=10) -> dict:
     deals = sorted(deals, key=lambda d: (d["date"], d["symbol"], d["client"]))
-    by_sym, by_client, pair = {}, {}, {}
+    by_sym: dict[Any, Any] = {}
+    by_client: dict[Any, Any] = {}
+    pair: dict[Any, Any] = {}
     for d in deals:
         s = by_sym.setdefault(d["symbol"], {"symbol": d["symbol"], "security": d["security"], **_agg(),
                                             "clients": set(), "kinds": set(), "first": d["date"], "last": d["date"]})
@@ -1433,7 +1438,7 @@ def print_deals(res, notes) -> None:
               f"{'/'.join(s['kinds'])}")
     if len(shown) < len(syms):
         print(f"({len(syms) - len(shown)} more symbols in --json)")
-    print(f"\nLargest clients by |net value|:")
+    print("\nLargest clients by |net value|:")
     for c in res["by_client"][:top]:
         print(f"  {c['client'][:40]:<40} {indian(c['net_value_cr'], 2, True):>10} cr  net {indian(c['net_qty'], 0, True)} "
               f"in {', '.join(c['symbols'][:5])}")

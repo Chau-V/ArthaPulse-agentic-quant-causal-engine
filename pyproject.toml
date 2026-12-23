@@ -1,0 +1,25 @@
+[tool.ruff]
+line-length = 120
+target-version = "py311"
+extend-exclude = ["*.ipynb"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I"]
+ignore = ["E501"]  # long lines are tolerated in the HTML/JS and table-heavy code
+
+[tool.mypy]
+python_version = "3.11"
+ignore_missing_imports = true
+warn_unused_ignores = true
+follow_imports = "silent"
+files = ["arthapulse", "scripts", "tests", ".agents/skills/*/scripts/*.py", "serve_engine.py", "streamlit_app.py", "run_pipeline.py", "worker.py"]
+explicit_package_bases = true
+mypy_path = "."
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff.lint.per-file-ignores]
+".agents/skills/**" = ["E741", "E731"]  # skill scripts use short OHLC names (h, l, c) and one-line lambdas
+"scripts/*" = ["E402"]  # these scripts add the project root to sys.path before importing it
+"tests/*" = ["E402"]

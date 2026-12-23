@@ -34,11 +34,11 @@ from __future__ import annotations
 import argparse
 import csv
 import importlib.util
-import math
 import re
 import sys
 from datetime import datetime
 from pathlib import Path
+from typing import Any
 
 SKILLS_DIR = Path(__file__).resolve().parents[2]
 
@@ -49,6 +49,7 @@ def _sibling(skill: str, script: str):
         return sys.modules[name]
     path = SKILLS_DIR / skill / "scripts" / f"{script}.py"
     spec = importlib.util.spec_from_file_location(name, path)
+    assert spec is not None and spec.loader is not None
     mod = importlib.util.module_from_spec(spec)
     sys.modules[name] = mod
     spec.loader.exec_module(mod)
@@ -268,7 +269,7 @@ def confirmations(st: dict, p: int) -> dict:
     """What has happened since the peak bar p that says the run is over."""
     c, h, l, e10, dt = st["c"], st["h"], st["l"], st["ema10"], st["date"]
     last = len(c) - 1
-    out = {"close_below_prior_low": None, "close_below_ema10": None, "lower_high": None}
+    out: dict[str, Any] = {"close_below_prior_low": None, "close_below_ema10": None, "lower_high": None}
     for j in range(p, last + 1):
         if out["close_below_prior_low"] is None and c[j] < l[j - 1]:
             out["close_below_prior_low"] = {"date": dt[j], "close": c[j], "level": l[j - 1]}
@@ -513,7 +514,7 @@ def short_plan(cl: dict, cfg, fno, ban) -> dict:
     banned = sym in ban if ban is not None else None
     band = cl["band"]["band_pct"]
     locked = bool(ms.circuit_at(st, last, cl["band"]))
-    out = {"allowed": False, "fno": in_fno, "banned": banned, "reason": None, "warnings": list(SHORT_WARNINGS)}
+    out: dict[str, Any] = {"allowed": False, "fno": in_fno, "banned": banned, "reason": None, "warnings": list(SHORT_WARNINGS)}
     intraday = ("Cash-market shorts are intraday only (MIS): cover before the broker's ~15:15 square-off. A "
                 "short left open is short delivery: the exchange buys it in at auction and charges the "
                 "difference plus a penalty.")
@@ -599,7 +600,7 @@ def short_plan(cl: dict, cfg, fno, ban) -> dict:
         put = {"premium": cfg.put_premium, "strike": cfg.put_strike,
                "breakeven": cfg.put_strike - cfg.put_premium if cfg.put_strike else None,
                "cost_per_lot": cfg.put_premium * lot if lot else None, "lots": lots,
-               "max_loss": lots * lot * cfg.put_premium if lots is not None else None,
+               "max_loss": lots * (lot or 0) * (cfg.put_premium or 0.0) if lots is not None else None,
                "note": "Buying a put caps the loss at the premium paid. After a vertical run implied "
                        "volatility is high, so the put is expensive and loses value if the stock just "
                        "stalls: a bear put spread cuts the cost (see options-strategies)."}
@@ -742,7 +743,8 @@ def washout_at(st: dict, i: int, cfg):
 
 def find_washouts(stocks: list, cfg, days: int):
     start = ms.session_window(stocks, days)
-    hits, rejects = [], []
+    hits: list[dict[str, Any]] = []
+    rejects: list[dict[str, Any]] = []
     for st in stocks:
         for i in range(30, len(st["c"])):
             if st["date"][i].date() < start:
@@ -891,8 +893,8 @@ def run_scan(stocks: list, cfg, fno, ban) -> dict:
     for st in stocks:
         try:
             r = climax_read(st, cfg)
-        except ValueError as e:
-            errors.append({"name": st["name"], "error": str(e)})
+        except ValueError as exc:
+            errors.append({"name": st["name"], "error": str(exc)})
             continue
         if r["score"] < cfg.min_score:
             continue

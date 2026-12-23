@@ -39,6 +39,7 @@ import os
 import sys
 from datetime import date, datetime, timedelta
 from pathlib import Path
+from typing import Any
 
 SKILLS_DIR = Path(__file__).resolve().parents[2]
 
@@ -49,6 +50,7 @@ def _sibling(skill: str, script: str):
         return sys.modules[name]
     path = SKILLS_DIR / skill / "scripts" / f"{script}.py"
     spec = importlib.util.spec_from_file_location(name, path)
+    assert spec is not None and spec.loader is not None
     mod = importlib.util.module_from_spec(spec)
     sys.modules[name] = mod
     spec.loader.exec_module(mod)
@@ -185,7 +187,7 @@ def build_stock(rows: list, name: str, source=None, kind="csv", deliv: dict | No
     pre = [0.0]
     for x in v:
         pre.append(pre[-1] + x)
-    vavg50 = [None] * len(v)                     # mean of the 50 sessions BEFORE bar i
+    vavg50: list[float | None] = [None] * len(v)                     # mean of the 50 sessions BEFORE bar i
     for i in range(50, len(v)):
         vavg50[i] = (pre[i] - pre[i - 50]) / 50
     dl = None
@@ -270,7 +272,7 @@ def load_benchmark(a):
 
 
 def load_universe(a, bands: dict):
-    jobs = []
+    jobs: list[tuple[str, Any]] = []
     if a.csv_dir:
         d = Path(a.csv_dir)
         if not d.is_dir():
@@ -563,7 +565,7 @@ def find_events(stocks, fn, cfg, start):
 # Episodic pivot
 # ---------------------------------------------------------------------------
 def parse_catalysts(items) -> dict:
-    out = {}
+    out: dict[str, Any] = {}
     for it in items or []:
         if "=" in it:
             sym, kinds = it.split("=", 1)

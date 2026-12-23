@@ -1,0 +1,18 @@
+command: scripts/evaluate_causal_ablation.py --mlflow
+run at: 2026-12-23 14:33:45 | git commit: 49d5292
+python 3.11.18 | pandas 3.1.2 | numpy 2.4.6 | scikit-learn 1.9.1
+Suspicious price jump in TRENT.NS on 2026-01-01 (ratio 0.6695, possible split, bonus or demerger, ratio about 2/3, e.g. a 1:2 bonus): check for an unadjusted corporate action
+ArthaPulse Empirical Ablation (live-nifty50-1y)
+  Leakage Audit (50 symbols x 12 prefixes = 600 runs):
+    - Centered Non-Causal Swing Repaint Rate: 4.17% of prefixes (6.0% of symbols)
+    - ArthaPulse Causal Prefix Violations:   0 (0.0%) | Zone audit: FVG=0, OB=0, LIQ=0
+  IsolationForest Separation (N=50, flagged=7 [14.0%]):
+    - Mean |MAD Vol Z|: Anomaly=1.22 vs Normal=0.85
+    - Mean |Ret Z|:     Anomaly=1.02 vs Normal=0.36
+  Latency: Causal Structure+Features=1.378s | IsolationForest (cross-section)=146.95ms | Scoring vs history=1297.37ms | Warm Disk Render=195.2ms
+2026/12/23 14:34:06 INFO mlflow.store.db.utils: Creating initial MLflow database tables...
+2026/12/23 14:34:06 INFO mlflow.store.db.utils: Updating database tables
+2026/12/23 14:34:09 INFO mlflow.tracking.fluent: Experiment with name 'arthapulse-causal-audit' does not exist. Creating a new experiment.
+logged to MLflow experiment 'arthapulse-causal-audit' (view: mlflow ui --backend-store-uri sqlite:///mlruns.db)
+
+report saved: reports\causal_audit_2026-12-23_143345.txt

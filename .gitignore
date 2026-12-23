@@ -10,9 +10,19 @@ venv/
 data/
 output/
 _site/
+tmp/
 
 # Secrets & local broker credentials
 .env
 *.token.json
 secrets.toml
 .streamlit/secrets.toml
+
+# Tool caches and experiment logs
+.mypy_cache/
+.ruff_cache/
+.hypothesis/
+.pytest_cache/
+mlruns/
+mlruns.db
+mlflow.db

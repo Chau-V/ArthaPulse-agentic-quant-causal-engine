@@ -60,6 +60,7 @@ _DRILLDOWN_CACHE = SingleFlightCache(ttl_sec=_CACHE_TTL_SEC, cooldown_sec=5.0)
 _DISTRIBUTED = DistributedBackend()
 _LOCAL_JOBS: dict[str, dict[str, Any]] = {}
 _MAX_LOCAL_JOBS = 200
+_BG_TASKS: set[asyncio.Task] = set()  # strong references: Python may otherwise discard a running task
 _LOCAL_JOB_TTL_SEC = 3600.0
 _SYMBOL_RE = re.compile(r"^[A-Z0-9^._=&-]{1,24}$")
 
@@ -204,7 +205,12 @@ class RequestTelemetryMiddleware(BaseHTTPMiddleware):
         elapsed_ms = round(elapsed_sec * 1000.0, 2)
         response.headers["X-Request-ID"] = req_id
         response.headers["X-Process-Time-Ms"] = str(elapsed_ms)
-        record_http(request.method, request.url.path, response.status_code, elapsed_sec)
+        route = request.url.path
+        if route.startswith("/api/jobs/") and route != "/api/jobs/scan":
+            route = "/api/jobs/{job_id}"
+        elif route not in {r.path for r in request.app.routes}:
+            route = "other"
+        record_http(request.method, route, response.status_code, elapsed_sec)
         _log_event(
             "http_request",
             request_id=req_id,
@@ -251,14 +257,19 @@ async def _async_get_snapshot(
 
     lock_name = f"scan:{asset_class}:{universe}:{timeframe}"
     token = await _DISTRIBUTED.acquire_lock(lock_name, ttl_ms=int(_ROUTE_TIMEOUT_SEC * 1000))
-    if token is None:
-        # Another worker is computing this exact slice; wait briefly for Redis population
-        for _ in range(30):
+    if token is None and await _DISTRIBUTED.get_client() is not None:
+        # Another worker holds the lock: wait for its result, up to the route timeout. If it
+        # finishes without storing a result (or dies), take over the lock instead of scanning twice.
+        deadline = time.monotonic() + _ROUTE_TIMEOUT_SEC
+        while token is None:
+            if time.monotonic() >= deadline:
+                raise TimeoutError(f"timed out waiting for {lock_name}")
             await asyncio.sleep(0.25)
             cached = await _DISTRIBUTED.get_json(r_key)
             if cached is not None:
                 record_cache("snapshot", "COALESCED")
                 return cached, "COALESCED"
+            token = await _DISTRIBUTED.acquire_lock(lock_name, ttl_ms=int(_ROUTE_TIMEOUT_SEC * 1000))
 
     try:
         t0 = time.perf_counter()
@@ -380,7 +391,9 @@ async def api_jobs_scan(request) -> JSONResponse:
         "_created_ts": time.time(),
     }
     _LOCAL_JOBS[job_id] = state
-    asyncio.create_task(_run_local_bg_job(job_id, asset_class, universe, timeframe, refresh))
+    task = asyncio.create_task(_run_local_bg_job(job_id, asset_class, universe, timeframe, refresh))
+    _BG_TASKS.add(task)
+    task.add_done_callback(_BG_TASKS.discard)
     public_state = {k: v for k, v in state.items() if not k.startswith("_")}
     return JSONResponse(public_state, status_code=202)
 

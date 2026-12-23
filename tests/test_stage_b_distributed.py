@@ -5,6 +5,8 @@ from __future__ import annotations
 import asyncio
 import json
 import unittest
+from collections.abc import MutableMapping
+from typing import Any
 from unittest.mock import patch
 
 import fakeredis.aioredis as fake_aioredis
@@ -33,12 +35,12 @@ async def _call_asgi_async(
         "client": ("127.0.0.1", 12345),
         "server": ("127.0.0.1", 5678),
     }
-    sent: list[dict] = []
+    sent: list[Any] = []
 
     async def receive() -> dict:
         return {"type": "http.request", "body": b"", "more_body": False}
 
-    async def send(msg: dict) -> None:
+    async def send(msg: MutableMapping[str, Any]) -> None:
         sent.append(msg)
 
     await serve_engine.app(scope, receive, send)
@@ -77,9 +79,11 @@ class TestStageBDistributed(unittest.TestCase):
 
             # Wrong token cannot release another worker's lock
             self.assertFalse(await backend.release_lock("scan:test", "wrong-token"))
+            assert tok1 is not None
             self.assertTrue(await backend.release_lock("scan:test", tok1))
             tok3 = await backend.acquire_lock("scan:test", ttl_ms=30_000)
             self.assertIsNotNone(tok3)
+            assert tok3 is not None
             await backend.release_lock("scan:test", tok3)
 
             self.assertTrue(await backend.check_and_mark_cooldown("cd:test", cooldown_sec=10))
@@ -113,6 +117,7 @@ class TestStageBDistributed(unittest.TestCase):
 
             job_state = await backend.get_job_state("job123")
             self.assertIsNotNone(job_state)
+            assert job_state is not None
             self.assertEqual(job_state["status"], "completed")
             await fake.aclose()
 

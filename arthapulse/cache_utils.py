@@ -49,7 +49,7 @@ def atomic_write_text(path: Path, content: str, encoding: str = "utf-8") -> Path
             # Windows NTFS raises PermissionError if a concurrent reader briefly holds target open
             for attempt in range(8):
                 try:
-                    os.replace(tmp_path, target)
+                    os.replace(str(tmp_path), target)
                     tmp_path = None
                     break
                 except PermissionError:

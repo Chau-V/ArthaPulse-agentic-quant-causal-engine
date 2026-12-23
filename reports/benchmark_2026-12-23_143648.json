@@ -1,0 +1,19 @@
+{
+ "command": [
+  "scripts/benchmark_pipeline.py",
+  "--repeat",
+  "3",
+  "--mlflow"
+ ],
+ "result": {
+  "scan_seconds_cold": 15.38465909997467,
+  "scan_seconds_warm_median": 14.775995449977927,
+  "scan_seconds_min": 14.570283800014295,
+  "scan_seconds_max": 15.38465909997467,
+  "render_ms": 82.38419995177537,
+  "page_kb": 5589.7177734375,
+  "symbols_scanned": 50,
+  "anomalies": 0,
+  "price_check_breaks": 1
+ }
+}

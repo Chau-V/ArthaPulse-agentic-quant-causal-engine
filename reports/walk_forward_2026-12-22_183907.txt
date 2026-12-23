@@ -1,0 +1,46 @@
+command: scripts/walk_forward_anomaly.py --prices data/snapshots/walk_forward_prices_2026-12-22_181234.csv.gz --membership reference/nifty50_membership_intervals.csv --from-date 2026-06-01 --exclude TRENT.NS TMPV.NS
+run at: 2026-12-22 18:39:07 | git commit: 49d5292
+python 3.11.18 | pandas 3.1.2 | numpy 2.4.6 | scikit-learn 1.9.1
+excluded: ['TRENT.NS', 'TMPV.NS']
+price file: walk_forward_prices_2026-12-22_181234.csv.gz
+sha256: 960cc5f3c7f555ee63b6dfbb184b88e20c5bb6056094e7cc470f407a795500c7
+price check: suspicious one-day jumps (verify; exclude with --exclude if it is a data error)
+  ADANIENT.NS 2023-02-01 ratio 0.718 (large move)
+  ADANIENT.NS 2023-02-02 ratio 0.733 (large move)
+  INDUSINDBK.NS 2025-03-11 ratio 0.7284 (large move)
+membership: prices found for 61 of 64 companies that were members in the last 5 years (23 others left the index earlier and were not requested)
+membership: no prices for HDFC.NS, TMPV.NS, TRENT.NS (delisted or merged; this leaves a small survivorship bias)
+symbols: 61
+
+| h | method | flags | lift | 95% CI |
+|---|---|---|---|---|
+| 1 | isolation_forest | 2486 | +0.274 | +0.149 to +0.426 |
+| 1 | max_feature | 2760 | +0.213 | +0.096 to +0.357 |
+| 1 | volume_z | 2423 | +0.130 | +0.061 to +0.196 |
+| 1 | recent_volatility | 2421 | +0.092 | +0.025 to +0.160 |
+| 1 | forest minus volume_z | | | +0.056 to +0.255 |
+| 1 | forest minus max_feature | | | +0.015 to +0.108 |
+| 1 | test days: 963 | 46478 rows | | |
+| 1 (from 2026-06-01) | isolation_forest | 278 | +0.183 | +0.039 to +0.346 |
+| 1 (from 2026-06-01) | max_feature | 605 | +0.110 | -0.009 to +0.260 |
+| 1 (from 2026-06-01) | volume_z | 281 | +0.048 | -0.063 to +0.172 |
+| 1 (from 2026-06-01) | recent_volatility | 299 | +0.123 | -0.016 to +0.288 |
+| 1 (from 2026-06-01) | forest minus volume_z | | | +0.016 to +0.264 |
+| 1 (from 2026-06-01) | forest minus max_feature | | | -0.074 to +0.220 |
+| 1 (from 2026-06-01) | test days: 140 | 6721 rows | | |
+| 5 | isolation_forest | 2477 | +0.053 | -0.003 to +0.107 |
+| 5 | max_feature | 2751 | +0.035 | -0.015 to +0.085 |
+| 5 | volume_z | 2416 | -0.010 | -0.051 to +0.034 |
+| 5 | recent_volatility | 2419 | +0.002 | -0.056 to +0.058 |
+| 5 | forest minus volume_z | | | +0.027 to +0.105 |
+| 5 | forest minus max_feature | | | -0.014 to +0.047 |
+| 5 | test days: 959 | 46286 rows | | |
+| 5 (from 2026-06-01) | isolation_forest | 269 | -0.001 | -0.055 to +0.056 |
+| 5 (from 2026-06-01) | max_feature | 596 | +0.025 | -0.063 to +0.098 |
+| 5 (from 2026-06-01) | volume_z | 274 | -0.019 | -0.088 to +0.042 |
+| 5 (from 2026-06-01) | recent_volatility | 297 | +0.007 | -0.113 to +0.128 |
+| 5 (from 2026-06-01) | forest minus volume_z | | | -0.038 to +0.079 |
+| 5 (from 2026-06-01) | forest minus max_feature | | | -0.123 to +0.075 |
+| 5 (from 2026-06-01) | test days: 136 | 6529 rows | | |
+
+report saved: reports\walk_forward_2026-12-22_183907.txt

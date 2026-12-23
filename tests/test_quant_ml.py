@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import unittest
+from typing import Any
 
 import numpy as np
 import pandas as pd
@@ -51,7 +52,7 @@ class TestQuantML(unittest.TestCase):
         self.assertEqual(compute_mad_volume_zscore(pd.Series([100.0] * 5)), 0.0)
 
     def test_extract_anomaly_features_and_isolation_forest(self) -> None:
-        items = []
+        items: list[dict[str, Any]] = []
         for i in range(18):
             df_norm = _sample_df(60, drift=0.4 if i % 2 == 0 else -0.4, vol_base=400_000.0 + i * 5000.0)
             vz = compute_mad_volume_zscore(df_norm["volume"])
@@ -69,10 +70,10 @@ class TestQuantML(unittest.TestCase):
         score_isolation_forest(items)
         shock_item = next(x for x in items if x["symbol"] == "SHOCK")
         self.assertTrue(shock_item["is_anomaly"])
-        self.assertGreaterEqual(shock_item["anomaly_score"], 85)
+        self.assertGreaterEqual(float(shock_item["anomaly_score"]), 85)
         for it in items:
-            self.assertGreaterEqual(it["anomaly_score"], 0)
-            self.assertLessEqual(it["anomaly_score"], 100)
+            self.assertGreaterEqual(float(it["anomaly_score"]), 0)
+            self.assertLessEqual(float(it["anomaly_score"]), 100)
 
     def test_displacement_curve_polarity_and_dot_matrix(self) -> None:
         df_up = _sample_df(60, drift=4.0)
@@ -95,16 +96,16 @@ class TestQuantML(unittest.TestCase):
         df_big_gap = df_base.copy()
         # Add an overnight gap & huge intraday swing ONLY on the last bar
         prev_c = float(df_big_gap["close"].iloc[-2])
-        df_big_gap.iloc[-1, df_big_gap.columns.get_loc("open")] = prev_c * 1.08
-        df_big_gap.iloc[-1, df_big_gap.columns.get_loc("high")] = prev_c * 1.12
-        df_big_gap.iloc[-1, df_big_gap.columns.get_loc("low")] = prev_c * 1.07
-        df_big_gap.iloc[-1, df_big_gap.columns.get_loc("close")] = prev_c * 1.11
+        df_big_gap.loc[df_big_gap.index[-1], "open"] = prev_c * 1.08
+        df_big_gap.loc[df_big_gap.index[-1], "high"] = prev_c * 1.12
+        df_big_gap.loc[df_big_gap.index[-1], "low"] = prev_c * 1.07
+        df_big_gap.loc[df_big_gap.index[-1], "close"] = prev_c * 1.11
 
         # Exact doubling of bar[-1] return vs half must scale abs_ret_z linearly when uncapped
         df_half = df_base.copy()
-        df_half.iloc[-1, df_half.columns.get_loc("close")] = prev_c * 1.01
+        df_half.loc[df_half.index[-1], "close"] = prev_c * 1.01
         df_dbl = df_base.copy()
-        df_dbl.iloc[-1, df_dbl.columns.get_loc("close")] = prev_c * 1.02
+        df_dbl.loc[df_dbl.index[-1], "close"] = prev_c * 1.02
         f_half = extract_anomaly_features(df_half, 0.0, 0.0)
         f_dbl = extract_anomaly_features(df_dbl, 0.0, 0.0)
         self.assertAlmostEqual(f_dbl[0], f_half[0] * 2.0, delta=0.05)

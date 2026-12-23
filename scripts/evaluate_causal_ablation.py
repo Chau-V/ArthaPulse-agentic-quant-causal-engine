@@ -22,7 +22,15 @@ if str(PROJECT_ROOT) not in sys.path:
 with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
     import smartmoneyconcepts as smc
 
-from arthapulse.causal_smc import _causal_bos_choch, _causal_swings, compute_causal_smc
+from arthapulse.anomaly import score_against_history
+from arthapulse.causal_smc import (
+    _causal_bos_choch,
+    _causal_fvgs,
+    _causal_swings,
+    _liquidity_pools,
+    _order_blocks,
+    compute_causal_smc,
+)
 from arthapulse.config import SNAPSHOT_CACHE_PATH
 from arthapulse.data_loader import batch_download_ohlcv
 from arthapulse.quant_ml import (
@@ -31,6 +39,8 @@ from arthapulse.quant_ml import (
     score_isolation_forest,
 )
 from arthapulse.renderer import render_engine_html
+from arthapulse.reporting import finish_report, start_report
+from arthapulse.tracking import log_run
 from arthapulse.universes import resolve_universe
 
 
@@ -59,7 +69,8 @@ def generate_synthetic_universe(n_symbols: int = 50, n_bars: int = 250) -> dict[
 def _extract_centered_swings(df: pd.DataFrame, swing_length: int) -> dict[int, float]:
     sw = smc.smc.swing_highs_lows(df.reset_index(drop=True), swing_length=swing_length)
     out: dict[int, float] = {}
-    for i in range(len(sw)):
+    # The library forces a pivot onto the first and last bar; those are not real repaints.
+    for i in range(1, len(sw) - 1):
         v = sw["HighLow"].iloc[i]
         if pd.notna(v) and v != 0:
             out[i] = float(v)
@@ -82,46 +93,22 @@ def _causal_event_signatures(df: pd.DataFrame, swing_length: int) -> tuple[set[A
 
 
 def _raw_zone_signatures(df: pd.DataFrame, swing_length: int) -> dict[str, set[Any]]:
-    """Extract raw pre-sliced FVG, OB, and Liquidity zone signatures directly for prefix testing."""
+    """Extract raw pre-sliced FVG, OB, and Liquidity zone signatures (including end_idx) for prefix testing."""
     w = df[["open", "high", "low", "close", "volume"]].reset_index(drop=True)
-    n = len(w)
     sw, _sc = _causal_swings(w, swing_length=swing_length)
 
-    fvg_set: set[Any] = set()
-    try:
-        fvg_df = smc.smc.fvg(w, join_consecutive=False)
-        for i in range(1, n - 1):
-            fv = fvg_df["FVG"].iloc[i]
-            if pd.notna(fv) and fv != 0:
-                fvg_set.add((i, int(fv), round(float(fvg_df["Top"].iloc[i]), 2), round(float(fvg_df["Bottom"].iloc[i]), 2), i + 1))
-    except Exception:
-        pass
-
-    ob_set: set[Any] = set()
-    try:
-        ob_df = smc.smc.ob(w, sw, close_mitigation=False)
-        for i in range(n):
-            ov = ob_df["OB"].iloc[i]
-            if pd.notna(ov) and ov != 0:
-                ob_set.add((i, int(ov), round(float(ob_df["Top"].iloc[i]), 2), round(float(ob_df["Bottom"].iloc[i]), 2)))
-    except Exception:
-        pass
-
-    liq_set: set[Any] = set()
-    try:
-        liq_df = smc.smc.liquidity(w, sw, range_percent=0.015)
-        for i in range(n):
-            lv = liq_df["Liquidity"].iloc[i]
-            if pd.notna(lv) and lv != 0:
-                end_raw = liq_df["End"].iloc[i]
-                end_idx = int(end_raw) if pd.notna(end_raw) else i
-                c_idx = max(i + swing_length, end_idx + swing_length)
-                if c_idx < n:
-                    liq_set.add((i, int(lv), round(float(liq_df["Level"].iloc[i]), 2), c_idx))
-    except Exception:
-        pass
-
+    fvg_set = {(z["start_idx"], z["dir"], round(z["top"], 2), round(z["bottom"], 2), z["confirmed_idx"], z["end_idx"])
+               for z in _causal_fvgs(w)}
+    ob_set = {(z["start_idx"], z["dir"], z["top"], z["bottom"], z["confirmed_idx"], z["end_idx"])
+              for z in _order_blocks(w, sw, _sc)}
+    liq_set = {(z["start_idx"], z["dir"], z["level"], z["confirmed_idx"], z["end_idx"])
+               for z in _liquidity_pools(w, sw, _sc)}
     return {"fvgs": fvg_set, "order_blocks": ob_set, "liquidity_pools": liq_set}
+
+
+def _as_of(zones: set[Any], k: int) -> set[Any]:
+    """Zones known after k bars; a breach or sweep at bar k or later is not yet visible."""
+    return {(*z[:-1], z[-1] if z[-1] is not None and z[-1] < k else None) for z in zones if z[-2] < k}
 
 
 def measure_repainting_ablation(
@@ -165,11 +152,11 @@ def measure_repainting_ablation(
                 causal_violations += 1
 
             sub_zones = _raw_zone_signatures(sub, swing_length)
-            exp_fvgs = {z for z in full_zones["fvgs"] if z[4] < k}
-            exp_liqs = {z for z in full_zones["liquidity_pools"] if z[3] < k}
+            exp_fvgs = _as_of(full_zones["fvgs"], k)
+            exp_liqs = _as_of(full_zones["liquidity_pools"], k)
             if sub_zones["fvgs"] != exp_fvgs:
                 fvg_violations += 1
-            if not sub_zones["order_blocks"].issubset(full_zones["order_blocks"]):
+            if sub_zones["order_blocks"] != _as_of(full_zones["order_blocks"], k):
                 ob_violations += 1
             if sub_zones["liquidity_pools"] != exp_liqs:
                 liq_violations += 1
@@ -193,6 +180,13 @@ def measure_repainting_ablation(
     }
 
 
+def _history_timing(items: list[dict[str, Any]]) -> float:
+    """Milliseconds to score every symbol against its past bars (the live engine path)."""
+    t = time.perf_counter()
+    score_against_history([dict(it) for it in items])
+    return round((time.perf_counter() - t) * 1000.0, 2)
+
+
 def measure_ml_and_latency(ohlcv_map: dict[str, pd.DataFrame]) -> dict[str, Any]:
     """Measure causal scan runtime, IsolationForest anomaly separation, and cache warmup speed."""
     t0 = time.perf_counter()
@@ -203,12 +197,13 @@ def measure_ml_and_latency(ohlcv_map: dict[str, pd.DataFrame]) -> dict[str, Any]
         _ = compute_causal_smc(df, swing_length=5, intraday=False)
         mad_z = compute_mad_volume_zscore(df["volume"])
         feats = extract_anomaly_features(df, mad_z, delivery_delta=0.0)
-        items.append({"symbol": sym, "mad_vol_z": mad_z, "_ml_features": feats})
+        items.append({"symbol": sym, "mad_vol_z": mad_z, "_ml_features": feats, "_active_df": df})
     t_causal_ml_prep = time.perf_counter() - t0
 
     t1 = time.perf_counter()
     score_isolation_forest(items)
     t_iforest = time.perf_counter() - t1
+    t_history_ms = _history_timing(items)
 
     anom = [it for it in items if it.get("is_anomaly")]
     norm = [it for it in items if not it.get("is_anomaly")]
@@ -234,13 +229,25 @@ def measure_ml_and_latency(ohlcv_map: dict[str, pd.DataFrame]) -> dict[str, Any]
         "mean_abs_ret_z_normal": round(mean_abs_ret_norm, 2),
         "causal_smc_50sym_sec": round(t_causal_ml_prep, 3),
         "isolation_forest_ms": round(t_iforest * 1000.0, 2),
+        "history_scoring_ms": t_history_ms,
         "warm_disk_render_ms": disk_render_ms,
     }
 
 
-def run_ablation(offline: bool = False, lookback_prefixes: int = 12, offline_n: int = 8) -> dict[str, Any]:
+def run_ablation(
+    offline: bool = False, lookback_prefixes: int = 12, offline_n: int = 8, prices: str | None = None
+) -> dict[str, Any]:
     """Run full empirical leakage and ML ablation benchmark."""
-    if offline:
+    if prices:
+        import importlib.util
+
+        spec = importlib.util.spec_from_file_location("wfa", Path(__file__).with_name("walk_forward_anomaly.py"))
+        assert spec is not None and spec.loader is not None
+        wfa = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(wfa)
+        ohlcv_map = {k: v[["open", "high", "low", "close", "volume"]] for k, v in wfa.load_prices(prices).items()}
+        mode = f"saved-prices:{Path(prices).name}"
+    elif offline:
         ohlcv_map = generate_synthetic_universe(n_symbols=offline_n, n_bars=160)
         mode = "offline-synthetic"
     else:
@@ -259,10 +266,14 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Run ArthaPulse causal vs. non-causal empirical ablation.")
     parser.add_argument("--offline", action="store_true", help="Use deterministic synthetic OHLCV instead of live NIFTY 50.")
     parser.add_argument("--prefixes", type=int, default=12, help="Number of trailing prefix truncations per symbol.")
+    parser.add_argument("--prices", help="Saved price file from walk_forward_anomaly.py (5y daily, reproducible).")
     parser.add_argument("--json", action="store_true", help="Output structured JSON.")
+    parser.add_argument("--mlflow", action="store_true", help="Log this run to MLflow.")
+    parser.add_argument("--no-save", action="store_true", help="Do not write a report file to reports/.")
     args = parser.parse_args(argv)
+    report_path = None if args.no_save else start_report("causal_audit")
 
-    report = run_ablation(offline=args.offline, lookback_prefixes=args.prefixes)
+    report = run_ablation(offline=args.offline, lookback_prefixes=args.prefixes, prices=args.prices)
     if args.json:
         print(json.dumps(report, indent=2))
     else:
@@ -294,8 +305,13 @@ def main(argv: list[str] | None = None) -> int:
         )
         print(
             f"  Latency: Causal Structure+Features={ml['causal_smc_50sym_sec']}s | "
-            f"IsolationForest={ml['isolation_forest_ms']}ms | Warm Disk Render={ml['warm_disk_render_ms']}ms"
+            f"IsolationForest (cross-section)={ml['isolation_forest_ms']}ms | Scoring vs history={ml['history_scoring_ms']}ms | Warm Disk Render={ml['warm_disk_render_ms']}ms"
         )
+    if args.mlflow:
+        la, ml = report["leakage_audit"], report["ml_and_latency"]
+        log_run("arthapulse-causal-audit", {"mode": report["mode"], "prefixes": args.prefixes, "prices": args.prices},
+                {**la, **ml}, artifacts=[str(report_path)] if report_path else None)
+    finish_report(report_path, {"report": report})
     return 0
 
 

@@ -8,8 +8,10 @@ import tempfile
 import threading
 import time
 import unittest
+from collections.abc import MutableMapping
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from typing import Any
 from unittest.mock import patch
 
 import numpy as np
@@ -37,12 +39,12 @@ def _call_asgi(path: str, headers: dict[str, str] | None = None) -> tuple[int, d
         "client": ("127.0.0.1", 12345),
         "server": ("127.0.0.1", 5678),
     }
-    sent: list[dict] = []
+    sent: list[Any] = []
 
     async def receive() -> dict:
         return {"type": "http.request", "body": b"", "more_body": False}
 
-    async def send(msg: dict) -> None:
+    async def send(msg: MutableMapping[str, Any]) -> None:
         sent.append(msg)
 
     asyncio.run(app(scope, receive, send))
@@ -143,7 +145,7 @@ class TestStageAConcurrency(unittest.TestCase):
         self.assertEqual(calls, 2)
 
     def test_execute_symbol_tasks_thread_matches_serial(self) -> None:
-        tasks = []
+        tasks: list[Any] = []
         for idx in range(10):
             df = _synthetic_ohlcv(n=80, seed=10 + idx)
             it = {

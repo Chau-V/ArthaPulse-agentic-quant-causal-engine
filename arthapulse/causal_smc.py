@@ -1,8 +1,8 @@
-"""Zero-look-ahead causal market structure wrapper enforcing strict bar-close invariance.
+"""Point-in-time swings, BOS/CHoCH, FVGs, order blocks and liquidity pools.
 
-Guarantees bar-close confirmation:
+All detectors are append-only / bar-close confirmed and tested for prefix invariance:
 - Swing high/low at bar t is only confirmed once bar (t + swing_length) closes.
-- FVG centered at bar t is only confirmed once bar (t + 1) closes.
+- FVG centered at bar t is only confirmed once bar (t + 1) closes; mitigation is scanned strictly forward.
 - BOS / CHoCH is only confirmed at max(BrokenIndex, swing_confirmed_idx).
 - Order Block (OB) is only active after its causal impulse/break bar closes.
 - Liquidity pools are formed strictly from confirmed swings and swept forward.
@@ -10,16 +10,11 @@ Guarantees bar-close confirmation:
 
 from __future__ import annotations
 
-import contextlib
-import io
 import logging
 from typing import Any
 
 import numpy as np
 import pandas as pd
-
-with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
-    import smartmoneyconcepts as smc
 
 logger = logging.getLogger(__name__)
 
@@ -162,6 +157,95 @@ def _chart_time(idx_val: Any, intraday: bool) -> Any:
     return str(idx_val)
 
 
+def _order_blocks(work: pd.DataFrame, swings: pd.DataFrame, conf: dict[int, int]) -> list[dict[str, Any]]:
+    """Append-only order blocks. A zone is created on the bar whose close breaks a confirmed swing.
+
+    Its bounds never change and it is never deleted; a later breach only records `end_idx`.
+    """
+    high, low, close, vol = (work[c].to_numpy(dtype=float) for c in ("high", "low", "close", "volume"))
+    by_conf = {c: i for i, c in conf.items()}
+    last: dict[int, int] = {}  # polarity -> latest confirmed, unbroken swing
+    zones: list[dict[str, Any]] = []
+    for t in range(len(work)):
+        if t in by_conf:
+            last[int(swings["HighLow"].iloc[by_conf[t]])] = by_conf[t]
+        for d in (1, -1):
+            j = last.get(d)
+            if j is None or not (close[t] > high[j] if d > 0 else close[t] < low[j]):
+                continue
+            del last[d]
+            seg = low[j + 1 : t] if d > 0 else -high[j + 1 : t]
+            i = j + 1 + int(np.flatnonzero(seg == seg.min())[-1]) if len(seg) else t - 1
+            top, bot = float(high[i]), float(low[i])
+            breach = low[i + 1 :] < bot if d > 0 else high[i + 1 :] > top
+            end = i + 1 + int(np.argmax(breach)) if breach.any() else None
+            a, b = float(vol[max(t - 1, 0) : t + 1].sum()), float(vol[t - 2]) if t >= 2 else 0.0
+            strength = 100.0 * min(a, b) / max(a, b) if max(a, b) > 0 else 100.0
+            zones.append({"dir": d, "start_idx": i, "confirmed_idx": t, "top": top, "bottom": bot,
+                          "end_idx": end, "strength": strength})
+    return zones
+
+
+def _liquidity_pools(
+    work: pd.DataFrame, swings: pd.DataFrame, conf: dict[int, int], atr_mult: float = 0.5
+) -> list[dict[str, Any]]:
+    """Online grouping of near-equal confirmed swings.
+
+    Tolerance is atr_mult x ATR(14), fixed when the first swing is confirmed. The level is frozen
+    when the second swing is confirmed. A sweep only records `end_idx`.
+    """
+    high, low = work["high"].to_numpy(dtype=float), work["low"].to_numpy(dtype=float)
+    prev = work["close"].shift(1)
+    tr = pd.concat([work["high"] - work["low"], (work["high"] - prev).abs(), (work["low"] - prev).abs()], axis=1)
+    atr = tr.max(axis=1).rolling(14, min_periods=1).mean().to_numpy(dtype=float)
+    groups: list[dict[str, Any]] = []
+    for j in sorted(conf):
+        d = int(swings["HighLow"].iloc[j])
+        price = float(swings["Level"].iloc[j])
+        for g in groups:
+            if (g["dir"] == d and g["confirmed_idx"] is None and (g["end_idx"] is None or j < g["end_idx"])
+                    and abs(price - g["first"]) <= g["tol"]):
+                g.update(confirmed_idx=conf[j], level=(g["first"] + price) / 2.0)
+                break
+            if (g["dir"] == d and g["confirmed_idx"] is not None and (g["end_idx"] is None or j < g["end_idx"])
+                    and abs(price - g["first"]) <= g["tol"]):
+                break  # further touch of an existing pool: leave it unchanged
+        else:
+            tol = atr_mult * float(atr[conf[j]])
+            hit = high[j + 1 :] >= price + tol if d > 0 else low[j + 1 :] <= price - tol
+            end = j + 1 + int(np.argmax(hit)) if hit.any() else None
+            groups.append({"dir": d, "start_idx": j, "first": price, "tol": tol, "end_idx": end,
+                           "confirmed_idx": None, "level": None})
+    return sorted((g for g in groups if g["confirmed_idx"] is not None), key=lambda g: g["confirmed_idx"])
+
+
+def _causal_fvgs(work: pd.DataFrame) -> list[dict[str, Any]]:
+    """Pure-numpy causal 3-bar Fair Value Gap detector (append-only, prefix-invariant).
+
+    An FVG centered at bar `i` (1 <= i <= n-2) is confirmed at bar `i + 1`:
+    - Bullish: low[i + 1] > high[i - 1], zone [high[i - 1], low[i + 1]].
+    - Bearish: high[i + 1] < low[i - 1], zone [high[i + 1], low[i - 1]].
+    Mitigation is checked strictly on bars t >= i + 2 (full fill through the far edge).
+    """
+    high = work["high"].to_numpy(dtype=float)
+    low = work["low"].to_numpy(dtype=float)
+    n = len(high)
+    zones: list[dict[str, Any]] = []
+    for i in range(1, n - 1):
+        conf_idx = i + 1
+        if low[i + 1] > high[i - 1]:
+            d, top, bot = 1, float(low[i + 1]), float(high[i - 1])
+            mit = low[conf_idx + 1 :] <= bot
+        elif high[i + 1] < low[i - 1]:
+            d, top, bot = -1, float(low[i - 1]), float(high[i + 1])
+            mit = high[conf_idx + 1 :] >= top
+        else:
+            continue
+        end = conf_idx + 1 + int(np.argmax(mit)) if mit.any() else None
+        zones.append({"dir": d, "start_idx": i, "confirmed_idx": conf_idx, "top": top, "bottom": bot, "end_idx": end})
+    return zones
+
+
 def compute_causal_smc(
     df: pd.DataFrame,
     swing_length: int = 5,
@@ -213,108 +297,64 @@ def compute_causal_smc(
     bos_events.sort(key=lambda x: x["confirmed_idx"])
     latest_ev = bos_events[-1] if bos_events else None
 
-    # 2. Order Blocks (causal: confirmed only once break bar closes)
+    # 2. Order Blocks (append-only, known at the break bar's close)
     order_blocks: list[dict[str, Any]] = []
-    try:
-        ob_df = smc.smc.ob(work_int, swings_int, close_mitigation=False)
-        for idx_i in range(n):
-            ob_dir = ob_df["OB"].iloc[idx_i]
-            if pd.notna(ob_dir) and ob_dir != 0:
-                mit_raw = ob_df["MitigatedIndex"].iloc[idx_i]
-                mit_idx = int(mit_raw) if (pd.notna(mit_raw) and mit_raw > 0) else None
-                # Causally active after the impulse candle following idx_i (and any matching BOS confirm)
-                conf_idx = idx_i + 1
-                for ev in bos_events:
-                    if ev["swing_idx"] <= idx_i <= ev["broken_idx"] and ev["dir"] == int(ob_dir):
-                        conf_idx = max(conf_idx, ev["confirmed_idx"])
-                if conf_idx >= n:
-                    continue
-                # Any breach before or at confirmation invalidates the zone immediately upon
-                # confirmation rather than leaving a stale "active" zone.
-                is_mitigated = mit_idx is not None and idx_i < mit_idx < n
-                top = float(ob_df["Top"].iloc[idx_i])
-                bot = float(ob_df["Bottom"].iloc[idx_i])
-                mid = (top + bot) / 2.0
-                order_blocks.append(
-                    {
-                        "dir": 1 if ob_dir > 0 else -1,
-                        "top": round(top, 2),
-                        "bottom": round(bot, 2),
-                        "mid": round(mid, 2),
-                        "dist_pct": round(((last_close - mid) / last_close) * 100.0, 2) if last_close else 0.0,
-                        "start_idx": idx_i,
-                        "confirmed_idx": conf_idx,
-                        "mitigated": is_mitigated,
-                        "start_time": _chart_time(orig_index[idx_i], intraday),
-                        "end_time": _chart_time(orig_index[mit_idx if is_mitigated else n - 1], intraday),
-                        "strength": round(float(ob_df["Percentage"].iloc[idx_i] or 0.0), 1),
-                    }
-                )
-    except Exception as exc:
-        logger.debug("SMC ob error: %s", exc)
+    for z in _order_blocks(work_int, swings_int, swing_conf):
+        i, end, mid = z["start_idx"], z["end_idx"], (z["top"] + z["bottom"]) / 2.0
+        order_blocks.append(
+            {
+                "dir": z["dir"],
+                "top": round(z["top"], 2),
+                "bottom": round(z["bottom"], 2),
+                "mid": round(mid, 2),
+                "dist_pct": round(((last_close - mid) / last_close) * 100.0, 2) if last_close else 0.0,
+                "start_idx": i,
+                "confirmed_idx": z["confirmed_idx"],
+                "mitigated": end is not None,
+                "start_time": _chart_time(orig_index[i], intraday),
+                "end_time": _chart_time(orig_index[n - 1 if end is None else end], intraday),
+                "strength": round(z["strength"], 1),
+            }
+        )
 
-    # 3. Fair Value Gaps (causal: confirmed only once idx_i + 1 closes)
+    # 3. Fair Value Gaps (pure-numpy causal: confirmed at idx_i + 1, mitigated strictly forward)
     fvgs: list[dict[str, Any]] = []
-    try:
-        fvg_df = smc.smc.fvg(work_int, join_consecutive=False)
-        for idx_i in range(1, n - 1):
-            f_dir = fvg_df["FVG"].iloc[idx_i]
-            if pd.notna(f_dir) and f_dir != 0:
-                conf_idx = idx_i + 1
-                mit_raw = fvg_df["MitigatedIndex"].iloc[idx_i]
-                mit_idx = int(mit_raw) if (pd.notna(mit_raw) and mit_raw > 0) else None
-                is_mitigated = mit_idx is not None and conf_idx <= mit_idx < n
-                top = float(fvg_df["Top"].iloc[idx_i])
-                bot = float(fvg_df["Bottom"].iloc[idx_i])
-                mid = (top + bot) / 2.0
-                fvgs.append(
-                    {
-                        "dir": 1 if f_dir > 0 else -1,
-                        "top": round(top, 2),
-                        "bottom": round(bot, 2),
-                        "mid": round(mid, 2),
-                        "dist_pct": round(((last_close - mid) / last_close) * 100.0, 2) if last_close else 0.0,
-                        "start_idx": idx_i,
-                        "confirmed_idx": conf_idx,
-                        "mitigated": is_mitigated,
-                        "start_time": _chart_time(orig_index[idx_i - 1], intraday),
-                        "end_time": _chart_time(orig_index[mit_idx if is_mitigated else n - 1], intraday),
-                    }
-                )
-    except Exception as exc:
-        logger.debug("SMC fvg error: %s", exc)
+    for z in _causal_fvgs(work_int):
+        idx_i, end = z["start_idx"], z["end_idx"]
+        top, bot = z["top"], z["bottom"]
+        mid = (top + bot) / 2.0
+        fvgs.append(
+            {
+                "dir": z["dir"],
+                "top": round(top, 2),
+                "bottom": round(bot, 2),
+                "mid": round(mid, 2),
+                "dist_pct": round(((last_close - mid) / last_close) * 100.0, 2) if last_close else 0.0,
+                "start_idx": idx_i,
+                "confirmed_idx": z["confirmed_idx"],
+                "mitigated": end is not None,
+                "start_time": _chart_time(orig_index[idx_i - 1], intraday),
+                "end_time": _chart_time(orig_index[n - 1 if end is None else end], intraday),
+            }
+        )
 
-    # 4. Liquidity Pools (causal: confirmed swings only, forward sweeps only)
+    # 4. Liquidity Pools (online grouping of confirmed swings)
     liquidity_pools: list[dict[str, Any]] = []
-    try:
-        liq_df = smc.smc.liquidity(work_int, swings_int, range_percent=0.015)
-        for idx_i in range(n):
-            l_dir = liq_df["Liquidity"].iloc[idx_i]
-            if pd.notna(l_dir) and l_dir != 0:
-                end_raw = liq_df["End"].iloc[idx_i]
-                end_idx = int(end_raw) if pd.notna(end_raw) else idx_i
-                conf_idx = max(idx_i + swing_length, end_idx + swing_length)
-                if conf_idx >= n:
-                    continue
-                swept_raw = liq_df["Swept"].iloc[idx_i]
-                swept_idx = int(swept_raw) if (pd.notna(swept_raw) and swept_raw > 0) else None
-                is_swept = swept_idx is not None and max(idx_i, end_idx) < swept_idx < n
-                lvl = float(liq_df["Level"].iloc[idx_i])
-                liquidity_pools.append(
-                    {
-                        "dir": 1 if l_dir > 0 else -1,
-                        "side": "BSL" if l_dir > 0 else "SSL",
-                        "level": round(lvl, 2),
-                        "dist_pct": round(((lvl - last_close) / last_close) * 100.0, 2) if last_close else 0.0,
-                        "confirmed_idx": conf_idx,
-                        "swept": is_swept,
-                        "swept_recent": is_swept and swept_idx >= n - 5,
-                        "start_time": _chart_time(orig_index[idx_i], intraday),
-                        "end_time": _chart_time(orig_index[swept_idx if is_swept else n - 1], intraday),
-                    }
-                )
-    except Exception as exc:
-        logger.debug("SMC liquidity error: %s", exc)
+    for z in _liquidity_pools(work_int, swings_int, swing_conf):
+        i, end, lvl = z["start_idx"], z["end_idx"], z["level"]
+        liquidity_pools.append(
+            {
+                "dir": z["dir"],
+                "side": "BSL" if z["dir"] > 0 else "SSL",
+                "level": round(lvl, 2),
+                "dist_pct": round(((lvl - last_close) / last_close) * 100.0, 2) if last_close else 0.0,
+                "confirmed_idx": z["confirmed_idx"],
+                "swept": end is not None,
+                "swept_recent": end is not None and end >= n - 5,
+                "start_time": _chart_time(orig_index[i], intraday),
+                "end_time": _chart_time(orig_index[n - 1 if end is None else end], intraday),
+            }
+        )
 
     # Active unmitigated zones
     active_obs = [o for o in order_blocks if not o["mitigated"]]
@@ -338,8 +378,10 @@ def compute_causal_smc(
         st_dist_pct = round(((last_close - confirmed_swings[-1][2]) / last_close) * 100.0, 2)
 
     # PDH / PDL / Opening Range
-    pdh = round(float(work["high"].iloc[-2]), 2) if n >= 2 else None
-    pdl = round(float(work["low"].iloc[-2]), 2) if n >= 2 else None
+    orh: float | None
+    orl: float | None
+    pdh: float | None = round(float(work["high"].iloc[-2]), 2) if n >= 2 else None
+    pdl: float | None = round(float(work["low"].iloc[-2]), 2) if n >= 2 else None
     if intraday:
         # First bar of latest trading day
         dates = pd.Series(work.index).dt.date if isinstance(work.index, pd.DatetimeIndex) else None
@@ -361,9 +403,8 @@ def compute_causal_smc(
         else:
             orh, orl = pdh, pdl
     else:
-        # On Daily bars, reference latest completed session high/low
-        orh = round(float(work["high"].iloc[-1]), 2)
-        orl = round(float(work["low"].iloc[-1]), 2)
+        # An opening range needs intraday bars; on daily bars it is not defined.
+        orh, orl = None, None
 
     # VWAP (session VWAP for intraday, rolling 20-bar VWAP for daily)
     tp = (work["high"] + work["low"] + work["close"]) / 3.0

@@ -26,7 +26,7 @@ class TestUniversesAndRenderer(unittest.TestCase):
         minimal_snapshot = {
             "meta": {
                 "title": "ArthaPulse",
-                "subtitle": "Agentic Multi-Asset Quantitative Engine · Zero-Look-Ahead Causal Market Structure, Unsupervised Anomaly Detection & Institutional Flows",
+                "subtitle": "Multi-Asset Quantitative Research Engine · Point-in-Time Market Structure, Unsupervised Anomaly Detection & Institutional Flows",
                 "author": "Chau",
                 "version": "1.0.0-phase1",
                 "asset_class": "Equity Cash",
@@ -88,6 +88,7 @@ class TestUniversesAndRenderer(unittest.TestCase):
         # Embedded snapshot JSON must round-trip cleanly
         m = re.search(r"let SNAPSHOT = (\{.*?\});\nconst API_BASE", html, re.S)
         self.assertIsNotNone(m)
+        assert m is not None
         parsed = json.loads(m.group(1).replace("<\\/", "</"))
         self.assertEqual(parsed["meta"]["universe"], "NIFTY 50")
 

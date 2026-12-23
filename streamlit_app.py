@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from html import escape
 import time
+from html import escape
 
 import streamlit as st
 import streamlit.components.v1 as components
@@ -14,7 +14,7 @@ from arthapulse.engine import run_radar
 from arthapulse.renderer import render_engine_html
 
 st.set_page_config(
-    page_title="ArthaPulse — Agentic Multi-Asset Quantitative Engine",
+    page_title="ArthaPulse — Multi-Asset Quantitative Research Engine",
     page_icon="⚡",
     layout="wide",
     initial_sidebar_state="collapsed",

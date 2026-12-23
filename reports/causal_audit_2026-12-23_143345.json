@@ -1,0 +1,34 @@
+{
+ "command": [
+  "scripts/evaluate_causal_ablation.py",
+  "--mlflow"
+ ],
+ "report": {
+  "mode": "live-nifty50-1y",
+  "leakage_audit": {
+   "symbols_evaluated": 50,
+   "prefix_truncations_evaluated": 600,
+   "noncausal_mutated_prefixes": 25,
+   "noncausal_prefix_repaint_pct": 4.17,
+   "noncausal_symbol_repaint_pct": 6.0,
+   "causal_prefix_violations": 0,
+   "causal_violation_pct": 0.0,
+   "fvg_prefix_violations": 0,
+   "ob_prefix_violations": 0,
+   "liquidity_prefix_violations": 0
+  },
+  "ml_and_latency": {
+   "cross_section_n": 50,
+   "anomalies_flagged": 7,
+   "anomaly_rate_pct": 14.0,
+   "mean_abs_mad_z_anomaly": 1.22,
+   "mean_abs_mad_z_normal": 0.85,
+   "mean_abs_ret_z_anomaly": 1.02,
+   "mean_abs_ret_z_normal": 0.36,
+   "causal_smc_50sym_sec": 1.378,
+   "isolation_forest_ms": 146.95,
+   "history_scoring_ms": 1297.37,
+   "warm_disk_render_ms": 195.2
+  }
+ }
+}

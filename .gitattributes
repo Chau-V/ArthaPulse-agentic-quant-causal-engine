@@ -1,0 +1,9 @@
+# Store text files with LF line endings in the repository; Windows checkouts convert automatically.
+* text=auto
+*.py text eol=lf
+*.md text eol=lf
+*.yml text eol=lf
+*.csv text eol=lf
+*.gz binary
+*.zip binary
+*.png binary

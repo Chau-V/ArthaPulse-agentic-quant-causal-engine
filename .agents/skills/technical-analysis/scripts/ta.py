@@ -31,7 +31,8 @@ import csv
 import json
 import math
 import sys
-from datetime import date, datetime, timedelta, timezone
+from datetime import datetime, timedelta, timezone
+from typing import Any
 
 IST = timezone(timedelta(hours=5, minutes=30))
 
@@ -114,7 +115,7 @@ def load_csv(path: str) -> list:
         for r in reader:
             try:
                 stamp = f"{r[cd].strip()} {r[ct].strip()}" if ct and r.get(ct) else r[cd]
-                row = {"date": parse_ts(stamp), "open": _f(r[co]), "high": _f(r[chh]),
+                row: dict[str, Any] = {"date": parse_ts(stamp), "open": _f(r[co]), "high": _f(r[chh]),
                        "low": _f(r[cl]), "close": _f(r[cc]), "volume": _f(r[cv]) if cv else 0.0}
             except (ValueError, KeyError):
                 continue
@@ -181,7 +182,7 @@ def yf_ticker(symbol: str, exchange: str = "NSE") -> str:
 
 def fetch_yf(symbol: str, exchange="NSE", period="2y", interval="1d") -> list:
     try:
-        import yfinance as yf  # type: ignore
+        import yfinance as yf
     except ImportError:
         raise SystemExit("yfinance not installed: pip install yfinance  (or pass --csv / --candles)")
     t = yf_ticker(symbol, exchange)
@@ -203,7 +204,7 @@ def fetch_yf(symbol: str, exchange="NSE", period="2y", interval="1d") -> list:
 # Indicators (lists aligned to bars; None during warm-up)
 # ---------------------------------------------------------------------------
 def sma(vals: list, n: int) -> list:
-    out = [None] * len(vals)
+    out: list[Any] = [None] * len(vals)
     for i in range(n - 1, len(vals)):
         w = vals[i - n + 1:i + 1]
         if None not in w:
@@ -212,7 +213,7 @@ def sma(vals: list, n: int) -> list:
 
 
 def ema(vals: list, n: int) -> list:
-    out = [None] * len(vals)
+    out: list[Any] = [None] * len(vals)
     start = next((i for i, v in enumerate(vals) if v is not None), None)
     if start is None or len(vals) - start < n:
         return out
@@ -252,7 +253,7 @@ def true_range(h, l, c) -> list:
 
 def rma(vals: list, n: int) -> list:
     """Wilder's moving average (seeded with SMA)."""
-    out = [None] * len(vals)
+    out: list[Any] = [None] * len(vals)
     if len(vals) < n:
         return out
     prev = sum(vals[:n]) / n
@@ -377,7 +378,7 @@ def sr_levels(ind: dict, k: int = 5, tol_pct: float = 1.5, lookback: int = 250) 
     start = max(0, len(c) - lookback)
     sh, sl = swings(h, l, k)
     pts = sorted([(h[i], i) for i in sh if i >= start] + [(l[i], i) for i in sl if i >= start])
-    clusters = []
+    clusters: list[dict[str, Any]] = []
     for p, i in pts:
         if clusters and abs(p - clusters[-1]["level"]) / clusters[-1]["level"] * 100 <= tol_pct:
             cl = clusters[-1]
@@ -502,7 +503,7 @@ def auto_fib(ind: dict, lookback: int = 120) -> dict:
 # Resampling for multi-timeframe
 # ---------------------------------------------------------------------------
 def resample(rows: list, rule: str = "W") -> list:
-    groups = {}
+    groups: dict[Any, dict[str, Any]] = {}
     for r in rows:
         d = r["date"]
         key = tuple(d.isocalendar()[:2]) if rule == "W" else (d.year, d.month)
@@ -856,13 +857,13 @@ def main(argv=None) -> int:
         print(json.dumps(res, indent=2, default=str))
         return 0
     if a.cmd == "divergence":
-        res = divergences(ind)
+        divs = divergences(ind)
         if a.json:
-            print(json.dumps(res, indent=2))
-        elif not res:
+            print(json.dumps(divs, indent=2))
+        elif not divs:
             print("No RSI divergences in the last 90 bars.")
         else:
-            for d in res:
+            for d in divs:
                 print(f"{d['type']}: {d['from']} → {d['to']} | price {d['price']} | RSI {d['rsi']} | "
                       f"{d['strength']} | {d['bars_ago']} bars ago" + (" | RSI 40-60: weak" if d["neutral_zone_warning"] else ""))
         return 0

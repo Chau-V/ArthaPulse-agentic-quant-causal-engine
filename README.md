@@ -1,10 +1,10 @@
-# ArthaPulse — Agentic Causal Market-Structure & Unsupervised ML Engine
+# ArthaPulse — Point-in-Time Market-Structure & Unsupervised ML Engine
 
-**Agentic Multi-Asset Quantitative Engine · Zero-Look-Ahead Causal Market Structure, Unsupervised Anomaly Detection & Institutional Flows**
+**Multi-Asset Quantitative Research Engine · Point-in-Time Market Structure, Unsupervised Anomaly Detection & Institutional Flows**
 
 *Built by Chau* · [Repository](https://github.com/Chau-V/ArthaPulse-agentic-quant-causal-engine) · [Live Interactive Web View (GitHub Pages)](https://chau-v.github.io/ArthaPulse-agentic-quant-causal-engine/)
 
-ArthaPulse is an applied AI research and distributed ML systems engine investigating **non-anticipative causal representation**, **unsupervised cross-sectional anomaly detection**, and **tool-grounded agentic inference** on noisy, non-stationary time series (evaluated empirically across Indian equity, derivatives, and commodity microstructure). Rather than relying on black-box predictors or look-ahead-biased indicators, ArthaPulse integrates a **strictly $\mathcal{F}_t$-measurable bar-close structural engine** ([causal_smc.py](arthapulse/causal_smc.py)), **6-D unsupervised IsolationForest outlier scoring with prior-window Robust MAD scale estimation** ([quant_ml.py](arthapulse/quant_ml.py)), **deterministic JSON-contract agentic skills** ([.agents/skills/](.agents/skills/)), and **dual-mode distributed serving** (Starlette/Uvicorn, Redis distributed locks, ARQ workers, Prometheus metrics, and Docker Compose) alongside 21-sector Relative Rotation Graphs (RRG) and automated institutional flow pipelines.
+ArthaPulse is an applied AI research and ML systems engine investigating **non-anticipative causal representation**, **unsupervised anomaly detection**, and **deterministic analysis tools** on noisy, non-stationary time series (evaluated empirically across Indian equity, derivatives, and commodity microstructure). Rather than relying on black-box predictors or look-ahead-biased indicators, ArthaPulse integrates a **strictly $\mathcal{F}_t$-measurable bar-close structural engine** ([causal_smc.py](arthapulse/causal_smc.py)), **5-D point-in-time historical IsolationForest anomaly scoring with prior-window Robust MAD scale estimation** ([anomaly.py](arthapulse/anomaly.py); with 6-D cross-sectional fallback in [quant_ml.py](arthapulse/quant_ml.py) when history is short), **deterministic JSON-contract skills, ready for agent use** ([.agents/skills/](.agents/skills/)), and **dual-mode distributed serving (not distributed training)** (Starlette/Uvicorn, Redis distributed locks, ARQ workers, Prometheus metrics, and Docker Compose) alongside 21-sector Relative Rotation Graphs (RRG) and automated institutional flow pipelines.
 
 ---
 
@@ -12,9 +12,9 @@ ArthaPulse is an applied AI research and distributed ML systems engine investiga
 
 ArthaPulse serves as an applied research testbed for **non-anticipative, reproducible quantitative intelligence** in non-stationary financial markets, structured around three testable hypotheses:
 
-- **RQ1 — Non-Anticipative Filtration vs. Look-Ahead Repainting:** Standard market-structure indicators rely on centered rolling windows (`.shift(-L)`), causing historical pivots and breaks to mutate retroactively as future bars arrive. Does a strict $\mathcal{F}_t$-measurable bar-close wrapper (`_causal_swings`, `_causal_bos_choch`, and confirmed FVGs) achieve **0.0%** prefix-truncation violation without sacrificing structural recall — and where do wrapped third-party `ob` / `liquidity` routines still leak retroactively?
-- **RQ2 — Unsupervised Cross-Sectional Microstructure Discovery:** Can a 6-dimensional ATR- and MAD-normalized feature vector scored via cross-sectional IsolationForest reliably isolate multi-feature institutional participation shocks without supervised label leakage or single-metric volume fragility?
-- **RQ3 — Neuro-Symbolic Agent-Tool Decoupling:** Does isolating agentic skill orchestration ([.agents/skills/](.agents/skills/)) behind deterministic Python `--json` numerical engines prevent LLM arithmetic and time-series hallucination?
+- **RQ1 — Non-Anticipative Filtration vs. Look-Ahead Repainting:** Standard market-structure indicators rely on centered rolling windows (`.shift(-L)`), causing historical pivots and breaks to mutate retroactively as future bars arrive. Does a strict $\mathcal{F}_t$-measurable bar-close wrapper (`_causal_swings`, `_causal_bos_choch`, and confirmed FVGs) achieve **0.0%** prefix-truncation violation without sacrificing structural recall — including order blocks and liquidity pools implemented as append-only state machines?
+- **RQ2 — Anomaly Detection Against History:** Does an IsolationForest trained on past bars (5 ATR- and MAD-normalized features, no labels) flag bars that are followed by unusually large price moves, and does it beat simpler rules? See the walk-forward study below.
+- **RQ3 (future work, not yet evaluated) — Agent-Tool Decoupling:** Does isolating agentic skill orchestration ([.agents/skills/](.agents/skills/)) behind deterministic Python `--json` numerical engines prevent LLM arithmetic and time-series hallucination?
 
 ---
 
@@ -36,7 +36,7 @@ flowchart LR
         YF["yfinance OHLCV (auto_adjust=True)"]
         NSDL["fpi.nsdl.co.in (FPI Cash & Derivatives)"]
         NSE["nselib (Participant OI, Delivery %, Bulk/Block, Ban, VIX)"]
-        BSE["api.bseindia.com (Corporate Actions)"]
+        BSE["BSE Corp Actions Hook (stubbed / planned)"]
     end
 
     subgraph Cache["2. Fault-Tolerant & Distributed Cache Layer"]
@@ -88,12 +88,12 @@ flowchart LR
 
 ## Data Science & AI/ML Architecture
 
-### 1. Zero-Look-Ahead Causal Market Structure ([arthapulse/causal_smc.py](arthapulse/causal_smc.py))
+### 1. Point-in-Time Market Structure ([arthapulse/causal_smc.py](arthapulse/causal_smc.py))
 
 Conventional swing/structure implementations rely on centered rolling extrema (`.shift(-L)`), which retroactively repaint past pivots and structure breaks when future candles arrive. [causal_smc.py](arthapulse/causal_smc.py) enforces strict **bar-close temporal invariance**:
 
 - **Causal Swing Detection (`_causal_swings`):** A pivot at bar $t$ depends solely on $[t - L, t + L]$ ($L = 5$ daily, $L = 4$ intraday), becomes observable strictly at confirmation index $c_{\text{swing}}(t) = t + L$, and remains immutable once confirmed (never erased by subsequent same-polarity extrema).
-- **Confirmed Structural Events (`_causal_bos_choch`, FVG, OB, Liquidity):** BOS/CHoCH breaks are evaluated strictly left-to-right across already-confirmed swings (`confirmed_idx = max(broken_idx, c_swing)`), exposing both `broken_date` and `confirmed_date` (with `confirmed_date` as the observable signal timestamp). FVGs confirm at $c_{\text{fvg}}(t) = t + 1$; mitigation/sweep checks invalidate any zone breached before or at confirmation to prevent stale "active" zones. Intraday timestamps serialize deterministically across host OS timezones (Windows IST and Linux UTC). Residual retroactive pruning inside upstream `ob` / `liquidity` routines is explicitly quantified in [scripts/evaluate_causal_ablation.py](scripts/evaluate_causal_ablation.py) rather than hidden.
+- **Confirmed Structural Events (`_causal_bos_choch`, `_causal_fvgs`, OB, Liquidity):** BOS/CHoCH breaks are evaluated strictly left-to-right across already-confirmed swings (`confirmed_idx = max(broken_idx, c_swing)`), exposing both `broken_date` and `confirmed_date` (with `confirmed_date` as the observable signal timestamp). FVGs use a pure-numpy causal 3-bar detector confirming at $c_{\text{fvg}}(t) = t + 1$ with mitigation scanned strictly forward ($t \ge c_{\text{fvg}} + 1$). Intraday timestamps serialize deterministically across host OS timezones (Windows IST and Linux UTC). Order blocks and liquidity pools are built bar by bar: a zone is never deleted or resized, and a breach or sweep is only recorded on it. Liquidity tolerance is 0.5 × ATR(14), a design choice that has not been tuned or validated.
 - **Intraday & Order-Flow Microstructure:** Computes session/rolling VWAP, signed Volume Delta ($\text{CLV} \times V_t$), PDH/PDL & ORH/ORL reference levels, and normalized percentage distances (ST/OB/FVG/LIQ).
 
 **Prefix Equivalence Invariant** (verified in [tests/test_causal_smc.py](tests/test_causal_smc.py)): For any prefix truncation $k < T$ of an OHLCV series $X_{1:T}$, an observable event $e$ satisfies
@@ -102,9 +102,11 @@ Conventional swing/structure implementations rely on centered rolling extrema (`
 \mathcal{E}(X_{1:k}) = \lbrace e \in \mathcal{E}(X_{1:T}) : c(e) < k \rbrace
 ```
 
-### 2. Unsupervised Cross-Sectional Anomaly Detection ([arthapulse/quant_ml.py](arthapulse/quant_ml.py))
+### 2. Unsupervised Anomaly Detection ([arthapulse/anomaly.py](arthapulse/anomaly.py) & [arthapulse/quant_ml.py](arthapulse/quant_ml.py))
 
-To surface abnormal institutional participation without supervised label leakage, `extract_anomaly_features` builds a **6-dimensional microstructure feature vector** $\mathbf{x}_i \in \mathbb{R}^6$ per constituent and fits a cross-sectional scikit-learn **IsolationForest** (`n_estimators=120, contamination=0.14, random_state=42`):
+The live engine ([anomaly.py](arthapulse/anomaly.py)) scores each bar **against trailing historical bars** (`lookback=250`, `n_estimators=200`, flagged at the 95th percentile of training scores) using **5 prior-window scaled features** (`abs_ret_z`, `vol_z`, `range_atr`, `clv`, `gap_atr`). Every scale uses `.shift(1)` (strictly earlier bars). Symbols whose active feature row contains `NaN` (e.g., zero-volume indices or short histories) are explicitly tagged `anomaly_basis="insufficient_data"` with `anomaly_score=None` rather than silently imputed with `0.0`. Evaluation: `python scripts/walk_forward_anomaly.py`.
+
+**Short-history fallback ([quant_ml.py](arthapulse/quant_ml.py)):** When fewer than `min_rows=500` historical training rows exist, `score_against_history` falls back to a **6-dimensional cross-sectional IsolationForest** (`n_estimators=120, contamination=0.14, random_state=42`, tagged `anomaly_basis="cross-section"`):
 
 ```math
 \mathbf{x}_i = \left[\, z_{|r|,i},\;\; Z_{\text{MAD},i},\;\; \frac{H_i - L_i}{\text{ATR}_{14,i}},\;\; \text{CLV}_i,\;\; \frac{|O_i - C_{i-1}|}{\text{ATR}_{14,i}},\;\; \frac{\Delta\text{Deliv\%}_i}{10} \,\right]
@@ -153,34 +155,75 @@ Integrates [exhaustion.py](.agents/skills/exhaustion-reversal/scripts/exhaustion
 
 ## Empirical Leakage & Anomaly Benchmarks
 
-To verify theoretical guarantees on real non-stationary equities rather than synthetic assumptions alone, [scripts/evaluate_causal_ablation.py](scripts/evaluate_causal_ablation.py) benchmarks ArthaPulse across all **50 NIFTY 50 constituents** (1y daily OHLCV, $L=5$, 12 trailing prefix truncations per symbol = **600 prefix evaluations**):
+To check these guarantees on real equities, [scripts/evaluate_causal_ablation.py](scripts/evaluate_causal_ablation.py) cuts each price history at many points and re-runs the engine. The figures below use **5 years of daily prices for all 50 NIFTY 50 constituents** (saved file `walk_forward_prices_2026-12-21_210837.csv.gz`, SHA-256 `3bf665f6…142d1dfe`), $L=5$, 40 cuts per symbol = **2,000 prefix evaluations**. Reproduce: `python scripts/evaluate_causal_ablation.py --prices <saved file> --prefixes 40`.
 
 | Benchmark Dimension | Centered Baseline (`swing_highs_lows`) | ArthaPulse Causal + ML Engine |
 | --- | --- | --- |
-| **Prefix-Truncation Repaint Rate — Swings & BOS/CHoCH (600 checks)** | **94.67%** (568 / 600 prefixes mutated) | **0.0%** (0 / 600 violations) |
-| **Symbols Exhibiting Swing Repainting (N=50)** | **100.0%** (50 / 50 equities) | **0.0%** (0 / 50 equities) |
-| **Zone-Level Prefix Audit (600 checks, raw pre-sliced)** | — | FVG: **0 / 600 (0.0%)** · Upstream OB: **107 / 600 (17.8%)** · Upstream LIQ: **29 / 600 (4.8%)** |
-| **IsolationForest Internal Feature Separation (N=50, 7 flagged / 14.0%)** | — | Mean &#124;MAD Vol Z&#124;: **7.70** (anomaly) vs. **0.54** (normal) · Mean &#124;Ret Z&#124;: **2.23** vs. **0.53** |
-| **Single-Pass Pipeline Latency (50 symbols)** | — | Causal Structure + Features: **1.771 s** · IsolationForest: **129.66 ms** · Warm Cache + Render: **26.4 ms** |
+| **Prefix-Truncation Violations — Swings & BOS/CHoCH** | **124 / 2,000** cuts (6.2%) changed an earlier pivot (28% of symbols); the library's forced first/last-bar pivots are excluded | **0** violations |
+| **Zone-Level Prefix Audit** (same 2,000 cuts, including mitigation `end_idx`) | — | Fair value gaps: **0** · Order blocks: **0** · Liquidity pools: **0** violations |
+| **Anomaly usefulness** | — | See the walk-forward study below (the earlier feature-separation check was circular and has been removed) |
+| **Single-Pass Pipeline Latency (50 symbols)** | — | **1y live** (`causal_audit_2026-12-23_143345.txt`): Structure+Features **1.378 s** · Cross-section IF **146.95 ms** · History IF **1,297.37 ms** · Warm render **195.2 ms** <br> **5y saved** (`2,000`-cut audit, pure-numpy FVG): Structure+Features **4.659 s** · Cross-section IF **141.38 ms** · History IF **2,714.45 ms** · Warm render **142.3 ms** |
 
-*Methodological note:* Mean `|MAD Vol Z|` and `|Ret Z|` above are **internal feature-separation sanity checks** (not external label accuracy, since both features are model inputs). The zone-level audit explicitly surfaces residual retroactive pruning inside upstream `ob` / `liquidity` routines so Phase 2 can replace them with a fully causal bar-by-bar state machine.
+*Note:* the zone audit tests repainting (creation and mitigation timestamps) only, not whether zones are useful. Fair value gaps, order blocks, and liquidity pools are built append-only bar by bar; liquidity tolerance (0.5 × ATR) is an untuned design choice.
 
 ### Algorithmic Complexity & Measured Latency
 - **Time Complexity:** `_causal_swings` and `_causal_bos_choch` run in single-pass **$O(N \cdot T \cdot L)$** time across $N$ instruments, $T$ bars, and constant pivot radius $L \in \{4, 5\}$ (linear **$O(N \cdot T)$** for fixed $L$, avoiding naive $O(N \cdot T^2)$ prefix re-evaluation). Cross-sectional IsolationForest (`n_estimators=120`) trains in **$O(t \cdot \psi \log \psi)$** ($\psi = \min(256, N)$) and scores in **$O(N \cdot t \log \psi)$** (effectively $O(N \log N)$ for $N \le 256$).
-- **End-to-End Inference Speed:** Cold 1D NIFTY 50 scan executes in ~9s, multi-TF batch preload (1D + 1H + 15m across all 53 benchmark + equity symbols) executes in ~21s, and warm disk-cached rendering completes in **26.4 ms**.
+- **End-to-End Inference Speed** ([benchmark_2026-12-23_143648.txt](reports/benchmark_2026-12-23_143648.txt), includes Yahoo downloads): Cold 1D NIFTY 50 scan executes in **15.38 s**, warm median executes in **14.78 s** (range **14.57–15.38 s**, HTML page **5,590 KB**), and standalone page rendering completes in **82.4 ms**.
 
 ---
+
+## Walk-Forward Anomaly Study & Limitations
+
+**Question.** Are bars flagged by the anomaly detector followed by larger-than-usual price moves? **Method** ([scripts/walk_forward_anomaly.py](scripts/walk_forward_anomaly.py)): train on the previous 250 trading days of all stocks, test on the next 20, roll forward (963 test days, 48,098 stock-days). A bar is flagged if it is in the top 5% of training scores. **Outcome:** mean absolute return over the next *h* days divided by the stock's trailing 20-day mean absolute return. **Lift** = mean outcome of flagged bars minus the mean of all bars; 95% intervals come from a block bootstrap over dates. Settings were fixed before the first run.
+
+| Horizon | Method | Lift | 95% interval |
+|---|---|---|---|
+| 1 day | Isolation Forest | **+0.264** | +0.140 to +0.421 |
+| 1 day | Largest-feature rule | +0.214 | +0.095 to +0.366 |
+| 1 day | Volume Z-score only | +0.122 | +0.056 to +0.188 |
+| 1 day | Recent volatility only | +0.088 | +0.019 to +0.158 |
+| 5 days | Isolation Forest | +0.051 | −0.002 to +0.105 |
+| 5 days | Volume Z-score only | −0.018 | −0.057 to +0.023 |
+
+Forest minus volume Z-score: +0.050 to +0.266 (1 day), +0.034 to +0.109 (5 days). Forest minus largest-feature rule: +0.004 to +0.095 (1 day, **added after the first run**), −0.019 to +0.040 (5 days).
+
+**Reading.** Flagged bars are followed by larger next-day moves, and the forest beats the volume-only rule. It is not clearly better than the simple largest-feature rule, and a five-day effect is not established. The result is about the *size* of moves, not their direction or profit.
+
+**Robustness.** One stock (TRENT.NS) has a price-adjustment break on 2026-01-01 (a false one-day drop of about 33%). Without it the 1-day lift is +0.260 (+0.134 to +0.416), the 5-day lift +0.061 (+0.007 to +0.113), and forest minus largest-feature −0.002 to +0.090; the conclusions do not change.
+
+**Robustness across stock lists.** The same fixed settings were run on three stock lists. Lift = extra size of the next move after a flag (the forest's lift, with 95% interval); "vs volume" and "vs largest-feature" are the forest minus that rival, with 95% interval.
+
+| Stock list | 1-day lift | vs volume | vs largest-feature | 5-day lift |
+|---|---|---|---|---|
+| A. Today's NIFTY 50 (50 stocks) | +0.264 (+0.140 to +0.421) | +0.050 to +0.266 | +0.004 to +0.095 | +0.051 (−0.002 to +0.105) |
+| B. Index members at the time, all 63 with prices | +0.266 (+0.139 to +0.415) | +0.040 to +0.244 | +0.018 to +0.109 | +0.049 (−0.006 to +0.105) |
+| C. As B, excluding TRENT.NS and TMPV.NS (61 stocks) | **+0.274 (+0.149 to +0.426)** | +0.056 to +0.255 | +0.015 to +0.108 | +0.053 (−0.003 to +0.107) |
+
+Recent period (from 2026-06-01, about 140 test days), 1-day: A +0.201 (+0.040 to +0.382), B +0.153 (+0.011 to +0.311), C +0.183 (+0.039 to +0.346). Forest minus volume in that period: A +0.012 to +0.286, B −0.011 to +0.226, C +0.016 to +0.264. Forest minus largest-feature: A −0.037 to +0.247, B −0.080 to +0.188, C −0.074 to +0.220. 5-day lift in this period is about zero in all three.
+
+**Reading.** The 1-day result is stable across all three lists, and the forest beats the volume-only rule over the full period in each. Its edge over the largest-feature rule is small (lower interval ends +0.004 to +0.018) and absent in the recent period. The 5-day effect is never established (every interval's lower end is at or below zero). In the recent period the forest's edge over volume is borderline (two of three lists). TRENT.NS (2026-01-01) and TMPV.NS (2025-10-14, the Tata Motors demerger) were excluded in C because their prices contain unadjusted corporate-action breaks, a decision based on the price check and company announcements, not on the results; HDFC (merged in 2023) has no prices in B and C. Reports: `reports/walk_forward_2026-12-22_183907.txt` (list C, price file `walk_forward_prices_2026-12-22_181234.csv.gz`, SHA-256 `960cc5f3…795500c7`); list A uses `walk_forward_prices_2026-12-21_210837.csv.gz`, SHA-256 `3bf665f6…142d1dfe`. List C is the preferred specification because it addresses both survivorship and known data breaks.
+
+**Limitations.**
+- The default stock list is today's NIFTY 50, so it favours survivors. `--membership reference/nifty50_membership_intervals.csv` restricts each day to the companies that were members then (third-party reconstruction, see `reference/README.md`); results of that run are reported above.
+- Prices are Yahoo adjusted prices, which can change; the exact file used is saved and fingerprinted.
+- Several methods, horizons and variants were compared with no multiple-comparison correction.
+- One market and one period. The recent-period check above is not a clean hold-out; a true hold-out needs data that did not exist when the settings were fixed (rerun the unchanged script on later months).
+- Conviction weights and thresholds in `engine.py` are hand-set heuristics, not fitted or validated; the anomaly term was rescaled to keep the old dot distribution.
+- Intraday scores do not adjust for time of day.
+- Delivery change is not an anomaly feature, as it has no history.
+
+Reproduce: `python scripts/walk_forward_anomaly.py --prices data/snapshots/walk_forward_prices_2026-12-21_210837.csv.gz`
 
 ## Technical Specifications & Data Hygiene
 
 | Dimension | Implementation / Design Choice | Why It Matters in Production |
 | --- | --- | --- |
-| **Zero Look-Ahead Bias** | Bar-close confirmation wrapper (`_causal_swings`, `_causal_bos_choch`, confirmed FVG/OB) | Prevents future-bar repainting and overstated signal quality |
-| **Corporate-Action Hygiene** | `auto_adjust=True` historical OHLCV ([data_loader.py](arthapulse/data_loader.py)) + BSE corporate-action awareness | Prevents artificial structural breaks on splits and bonuses |
-| **Non-Parametric Outliers** | Prior-window 60-bar MAD Volume Z-score + cross-sectional IsolationForest | Captures multi-dimensional flow anomalies under heavy-tailed equity volume |
-| **Automated Institutional Feeds** | NSDL FPI, nselib OI/delivery/bulk deals, BSE actions cached to data/institutional_cache.json | Eliminates manual CSV uploads with graceful offline/rate-limit fallback |
+| **Point-in-Time Structure** | Bar-close confirmation wrapper (`_causal_swings`, `_causal_bos_choch`, confirmed FVG); append-only order blocks and liquidity pools | Prevents future-bar repainting and overstated signal quality |
+| **Corporate-Action Hygiene** | `auto_adjust=True` historical OHLCV ([data_loader.py](arthapulse/data_loader.py)) + automated one-day jump detection ([data_quality.py](arthapulse/data_quality.py)); BSE corporate-action API hook is currently stubbed (`[]`) | Flags artificial structural breaks on splits, bonuses, and demergers |
+| **Non-Parametric Outliers** | Prior-window 60-bar MAD Volume Z-score + IsolationForest scored against past bars (cross-sectional fallback) | Captures multi-dimensional flow anomalies under heavy-tailed equity volume |
+| **Automated Institutional Feeds** | NSDL FPI and nselib OI/delivery/bulk deals cached to `data/institutional_cache.json` (BSE corporate-actions hook currently stubbed) | Eliminates manual CSV uploads with graceful offline/rate-limit fallback |
 | **Multi-Surface Delivery** | Static Batch Pipeline ([run_pipeline.py](run_pipeline.py)), Starlette/Uvicorn Server ([serve_engine.py](serve_engine.py)), Streamlit ([streamlit_app.py](streamlit_app.py)), Jupyter ([arthapulse_lab.ipynb](arthapulse_lab.ipynb)), GitHub Actions ([deploy.yml](.github/workflows/deploy.yml)) | One `run_radar` snapshot pipeline ([engine.py](arthapulse/engine.py)) powers research, local live server, and cloud deployments |
-| **Empirical Caveats (Phase 1)** | Public `yfinance` feeds + current index constituents; single-day cross-sectional IsolationForest (min-max relative scores); upstream `ob` / `liquidity` residual pruning measured above; DII cash flow & BSE corporate actions degrade gracefully to `null`/`[]` when public endpoints are unavailable | Built for EOD/intraday swing research rather than tick-level execution; Phase 2 targets native causal OB/Liquidity state machines, historical `N × T` panel anomaly baselines with log-volume / time-of-day normalization, and survivorship-adjusted walk-forward backtests |
+| **Empirical Caveats (Phase 1)** | Public `yfinance` feeds + current index constituents; IsolationForest scored against past bars; no hold-out period yet (earlier single-day relative scores); DII cash flow & BSE corporate actions degrade gracefully to `null`/`[]` when public endpoints are unavailable | Built for EOD/intraday swing research rather than tick-level execution; Phase 2 targets log-volume / time-of-day normalization, a hold-out test period, and survivorship-adjusted walk-forward tests |
 
 ---
 
@@ -223,24 +266,37 @@ Every push to main and every 15-minute NSE market-hours run in [.github/workflow
 ArthaPulse-agentic-quant-causal-engine/
 ├── arthapulse/
 │   ├── __init__.py
+│   ├── anomaly.py               # 5-D point-in-time historical IsolationForest & canonical MAD Vol Z
+│   ├── assets/                  # engine.html, engine.css, engine.js
 │   ├── config.py                # Asset classes, universes, 21-sector taxonomy
 │   ├── cache_utils.py           # Atomic file I/O (fsync + os.replace) & SingleFlightCache
+│   ├── data_quality.py          # Corporate-action jump & zero-volume gap checks
 │   ├── distributed.py           # Pluggable Redis cache, SET NX PX locks, cooldown & ARQ pool
 │   ├── metrics.py               # Prometheus counters & latency histograms (/metrics)
+│   ├── reporting.py             # Reproducible report writer (stdout tee + JSON copy)
+│   ├── tracking.py              # Optional MLflow experiment logging wrapper
 │   ├── universes.py             # Automated NSE constituent lists & sector mapper
-│   ├── institutional_feeds.py   # Concurrent NSDL FPI, nselib, BSE actions, rolling cache
-│   ├── causal_smc.py            # Zero-look-ahead causal market structure + VWAP/VolDelta
-│   ├── quant_ml.py              # Regime, 21-sector RRG, MAD Vol Z, IsolationForest, Exhaustion
-│   ├── data_loader.py           # Batch yfinance OHLCV loader (auto_adjust=True)
+│   ├── institutional_feeds.py   # Concurrent NSDL FPI, nselib, rolling cache (corp-actions stubbed)
+│   ├── causal_smc.py            # Pure-numpy causal swings, BOS/CHoCH, FVG, OB, liquidity + VWAP
+│   ├── quant_ml.py              # Regime, 21-sector RRG, exhaustion, cross-sectional IF fallback
+│   ├── data_loader.py           # Batch yfinance OHLCV loader (auto_adjust=True) + forming-bar guard
 │   ├── engine.py                # Parallel run_radar inference orchestrator
 │   └── renderer.py              # Self-contained HTML/Canvas/SVG + Lightweight Charts renderer
+├── docs/
+│   ├── RESEARCH_NOTE.md         # Walk-forward anomaly study write-up
+│   └── RUNBOOK.md               # Operational commands and test catalog
+├── reference/                   # Point-in-time NIFTY 50 membership intervals CSV
 ├── scripts/
-│   └── evaluate_causal_ablation.py # Reproducible leakage, IsolationForest & latency ablation
-├── tests/                       # Deterministic unit tests (causal, ML, concurrency, distributed)
+│   ├── benchmark_pipeline.py    # End-to-end cold/warm scan latency benchmark
+│   ├── evaluate_causal_ablation.py # Reproducible leakage, IsolationForest & latency ablation
+│   ├── run_test_suite.py        # pytest + Ruff + mypy runner with JUnit & MLflow summary
+│   └── walk_forward_anomaly.py  # Walk-forward anomaly lift study with block bootstrap CIs
+├── tests/                       # Deterministic & property-based unit tests (48 tests)
 ├── .agents/skills/              # Modular deterministic domain skills
 ├── .devcontainer/               # Reproducible Python 3.11 dev-container configuration
 ├── .streamlit/config.toml       # Dark theme configuration for Streamlit Community Cloud
-├── .github/workflows/deploy.yml # CI unit tests + 15-min NSE market-hours GitHub Pages deploy
+├── .github/workflows/ci.yml     # CI lint, type-check, and pytest workflow
+├── .github/workflows/deploy.yml # Unit tests + 15-min NSE market-hours GitHub Pages deploy
 ├── Dockerfile                   # Multi-arch (amd64 & arm64) production image
 ├── docker-compose.yml           # Redis + multi-worker API + scalable ARQ worker stack
 ├── worker.py                    # ARQ background worker & scheduled NIFTY 50 warmup
@@ -296,6 +352,41 @@ $env:PYTHONIOENCODING = "utf-8"
    ```
 
 ---
+
+## Data Provenance & Limits
+
+- **Prices come from Yahoo Finance's adjusted series**, which Yahoo can revise later (for example after a split, bonus or demerger) and which can contain errors. This cannot be removed with free data, so it is managed instead:
+  - every study run saves the exact prices it used (`data/snapshots/…csv.gz`) and prints their SHA-256 fingerprint, so a result can be reproduced from the same file;
+  - `arthapulse/data_quality.py` flags suspicious one-day jumps (such as the unadjusted Trent bonus and the Tata Motors demerger) on every download and at the top of each study report;
+  - known corporate-action breaks can be excluded (`--exclude`), and the report states which were excluded;
+  - a possible future cross-check is to compare recent closes with NSE's official daily bhavcopy files (already used for delivery data via `nselib`).
+- **Survivorship bias:** the study can use the companies that were index members on each date (`--membership`). Companies that were delisted or merged and no longer have Yahoo prices (HDFC in the current run) cannot be included, so a small residual bias remains.
+- **Institutional flow history in the automated build:** the 20-day FII/DII totals need prior days' data, which lives in `data/institutional_cache.json` (ignored by Git). The GitHub workflow now restores and re-saves that file between runs with `actions/cache`, so history accumulates. The snapshot reports the number of days actually available (`fii_history_days`); right after the cache is first created, or if GitHub evicts it, the totals cover fewer than 20 days.
+
+## Reproducing the Numbers
+
+Each command saves a report to `reports/` (screen output plus a `.json` copy) and can log to MLflow with `--mlflow`.
+
+| What | Command |
+|---|---|
+| Repainting audit on saved real prices | `python scripts/evaluate_causal_ablation.py --prices <saved price file> --prefixes 40` |
+| Repainting audit and timing, live NIFTY 50, 1 year | `python scripts/evaluate_causal_ablation.py` |
+| Full-scan speed (cold and warm), includes price download | `python scripts/benchmark_pipeline.py --repeat 3` |
+| Walk-forward anomaly study | `python scripts/walk_forward_anomaly.py --prices <saved price file> --membership reference/nifty50_membership_intervals.csv --from-date 2026-06-01 --exclude TRENT.NS TMPV.NS` |
+
+Speed figures depend on your machine and network; see `reports/` for the latest timestamped runs.
+
+## Experiment Tracking (MLflow)
+
+Add `--mlflow` to `scripts/walk_forward_anomaly.py`, `scripts/evaluate_causal_ablation.py`, `scripts/benchmark_pipeline.py` or `run_pipeline.py` to record the run's settings and numbers in a local database (`mlruns.db`, ignored by Git). Experiments: `arthapulse-walk-forward`, `arthapulse-causal-audit`, `arthapulse-benchmark`, `arthapulse-daily-scan`, `arthapulse-test-suite`. View them with `mlflow ui --backend-store-uri sqlite:///mlruns.db` and open http://127.0.0.1:5000.
+
+## Development Checks & Reproducible Installs
+
+- Install the exact tested versions: `pip install -r requirements.txt -c requirements.lock.txt` (the lock file was generated for Python 3.11 and later; regenerate with `uv pip compile requirements.txt --python-version 3.11 --universal -o requirements.lock.txt`).
+- Developer tools: `pip install -r requirements-dev.txt`, then `ruff check .`, `mypy` (type-checks 45 files: the `arthapulse` package, the scripts, the tests, the seven skill scripts, `serve_engine.py`, `streamlit_app.py`, `run_pipeline.py` and `worker.py`). `python scripts/run_test_suite.py --with-checks --mlflow` runs the tests, Ruff and mypy together and records the result. A full list of tests and commands is in [docs/RUNBOOK.md](docs/RUNBOOK.md) and `python -m pytest -q`. The same checks run in `.github/workflows/ci.yml`.
+- `tests/test_properties.py` uses Hypothesis to generate many random price series and try to break the no-look-ahead rules.
+- Optional experiment tracking: `python scripts/walk_forward_anomaly.py --mlflow` logs settings and results to `mlruns.db`; view with `mlflow ui --backend-store-uri sqlite:///mlruns.db`.
+- The page's HTML, CSS and JavaScript live in `arthapulse/assets/`; `arthapulse/renderer.py` assembles them.
 
 ## Phase 2 Research Roadmap (Agentic MCP & Derivatives Microstructure)
 

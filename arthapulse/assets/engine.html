@@ -1,0 +1,187 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>@@TITLE@@ — Multi-Asset Quantitative Research Engine</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
+<script src="https://unpkg.com/lightweight-charts@4.2.0/dist/lightweight-charts.standalone.production.js" integrity="sha384-OK7vELvjHdhUFi31JYioPIcRHTROLdcDa6ZsNWgvgLaKj+9JqhU0Ad8g4wz3CXjA" crossorigin="anonymous"></script>
+<style>
+@@CSS@@
+</style>
+</head>
+<body>
+<div class="shell">
+  <!-- 1. Header & Controls -->
+  <header class="topbar">
+    <div class="topbar-head">
+      <div class="brand-row">
+        <span class="logo-dot"></span>
+        <span class="brand-title" id="brandTitle">ArthaPulse</span>
+      </div>
+      <div class="status-pills">
+        <span class="pill pill-cyan" id="regimeBadge">REGIME: ...</span>
+        <span class="pill pill-amber" id="vixBadge">INDIA VIX: ...</span>
+        <span class="pill" id="sessionBadge">SESSION</span>
+      </div>
+    </div>
+    <div class="brand-sub" id="brandSub">Multi-Asset Quantitative Research Engine · Point-in-Time Market Structure, Unsupervised Anomaly Detection &amp; Institutional Flows</div>
+
+    <div class="topbar-controls">
+      <div class="controls">
+        <div class="ctrl-group"><span class="ctrl-label">Asset Class</span><select id="selAsset"></select></div>
+        <div class="ctrl-group"><span class="ctrl-label">Universe</span><select id="selUniverse"></select></div>
+        <div class="ctrl-group"><span class="ctrl-label">Timeframe</span><select id="selTimeframe"></select></div>
+        <div class="ctrl-group">
+          <span class="ctrl-label">Refresh</span>
+          <select id="selRefreshMode"><option value="manual">Manual</option><option value="auto">Auto</option></select>
+        </div>
+        <div class="ctrl-group">
+          <span class="ctrl-label">Sec</span>
+          <input id="inpInterval" type="number" min="15" max="900" value="60" style="width:76px;" />
+        </div>
+      </div>
+      <div class="control-actions">
+        <button class="btn btn-primary" id="btnRefreshNow">Apply &amp; Refresh</button>
+        <button class="btn btn-replay" id="btnReplayFlow">Replay Flow Animation</button>
+      </div>
+    </div>
+  </header>
+
+  <!-- 1b. Macro Tape Strip (with green-over-red Benchmark Displacement strips + Institutional Flows) -->
+  <section class="macro-strip" id="macroStrip"></section>
+
+  <!-- Options Banner -->
+  <section id="optionsBanner" class="panel" style="display:none;"></section>
+
+  <!-- 2. Leading vs Lagging Sector Breadth Dot-Cluster Strip -->
+  <section class="cluster-strip">
+    <div class="cluster-hdr">
+      <span id="laggingLabel">LAGGING SECTOR: —</span>
+      <span style="color:var(--muted);" id="clusterMidLabel">BREADTH DISPLACEMENT CLUSTER (HOVER CURVES BELOW TO HIGHLIGHT)</span>
+      <span id="leadingLabel">LEADING SECTOR: —</span>
+    </div>
+    <canvas id="dotClusterCanvas"></canvas>
+  </section>
+
+  <!-- 3. Signature Live Flow Animation Centerpiece -->
+  <section class="centerpiece">
+    <div class="panel-hdr" style="margin-bottom:8px;">
+      <div>
+        <span class="panel-title" style="font-size:12.5px;">Signature Causal Structure &amp; Order-Flow Radar</span>
+        <span style="margin-left:8px;font-size:10.5px;color:var(--muted);" id="radarMetaNote"></span>
+      </div>
+      <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;" id="radarStatsPills"></div>
+    </div>
+
+    <div class="flow-grid">
+      <!-- Left: Full-height Green-over-Red Multi-Stock Displacement Curves + Floating Sector Bars -->
+      <div class="disp-stage" id="dispStage">
+        <canvas id="dispCanvas"></canvas>
+        <div class="sector-overlay-col" id="sectorOverlayCol"></div>
+        <div class="curve-hud" id="curveHud"></div>
+      </div>
+
+      <!-- Center: Tapered Vertical Split Spine Waterfall + Animated Dotted Bezier Streams -->
+      <div class="spine-col">
+        <div class="spine-counter-top" id="spineCounterTop"></div>
+        <div class="spine-stage"><canvas id="spineCanvas"></canvas></div>
+      </div>
+
+      <!-- Right: 4-Column Bullish & Bearish Ranked Cards -->
+      <div class="cards-area" id="cardsArea">
+        <div class="cards-half-bull" id="cardsHalfBull">
+          <div class="cards-band-hdr">
+            <span class="up">&#9650; BULLISH INSTITUTIONAL LEADERS</span>
+            <span style="color:var(--muted);font-family:var(--mono);font-size:9.5px;">CLICK ANY CARD FOR CAUSAL STRUCTURE CHART</span>
+          </div>
+          <div class="cards-4col" id="bullCards"></div>
+        </div>
+        <div class="cards-half-bear" id="cardsHalfBear">
+          <div class="cards-band-hdr">
+            <span class="dn">&#9660; BEARISH DISTRIBUTION / PRESSURE</span>
+            <span style="color:var(--muted);font-family:var(--mono);font-size:9.5px;">MAD VOL Z + ISOLATION FOREST</span>
+          </div>
+          <div class="cards-4col" id="bearCards"></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 4. Animated 21-Sector Heatmap Matrix -->
+  <section class="panel">
+    <div class="panel-hdr">
+      <span class="panel-title">Animated 21-Sector Heatmap Matrix (RRG + Flow)</span>
+      <div style="display:flex;gap:6px;align-items:center;">
+        <span class="pill" id="tiltBadge">Tilt: Mixed</span>
+        <button class="btn" id="btnClearSecFilter" style="padding:3px 8px;font-size:10px;display:none;">Clear Sector Filter</button>
+      </div>
+    </div>
+    <div class="heatmap-grid" id="heatmapGrid"></div>
+  </section>
+
+  <!-- Institutional Bulk/Block Deals & NSDL FPI Derivatives Strip -->
+  <section class="extra-strip">
+    <div class="panel">
+      <div class="panel-hdr">
+        <span class="panel-title">Recent NSE Bulk &amp; Block Institutional Deals</span>
+        <span class="pill" id="banBadge">F&amp;O Ban: 0</span>
+      </div>
+      <div style="max-height:190px;overflow:auto;"><table class="deals-table" id="dealsTable"></table></div>
+    </div>
+    <div class="panel">
+      <div class="panel-hdr">
+        <span class="panel-title">NSDL FPI Derivatives &amp; Participant Positioning</span>
+        <span class="pill pill-cyan" id="oiDateBadge">OI Date</span>
+      </div>
+      <div style="max-height:190px;overflow:auto;"><table class="deals-table" id="derivTable"></table></div>
+    </div>
+  </section>
+
+  <footer class="footer" id="footerNote">
+    <span class="footer-left" id="footerLeft"></span>
+    <span class="footer-right" id="footerRight"></span>
+  </footer>
+</div>
+
+<div class="tooltip" id="cardTooltip"></div>
+
+<!-- Drill-Down Candlestick Chart Modal -->
+<div class="modal-backdrop" id="chartModal">
+  <div class="modal-box">
+    <div class="modal-hdr">
+      <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+        <strong id="modalTitle" style="font-size:15px;">SYMBOL</strong>
+        <span class="pill" id="modalPricePill">--</span>
+        <div class="modal-pills" id="modalTfBtns">
+          <button class="toggle-pill" data-tf="15m">15m</button>
+          <button class="toggle-pill" data-tf="1H">1H</button>
+          <button class="toggle-pill active" data-tf="1D">1D</button>
+        </div>
+      </div>
+      <div class="modal-pills" id="modalLayerBtns">
+        <button class="toggle-pill active" data-layer="ob">Order block</button>
+        <button class="toggle-pill active" data-layer="fvg">Fair value gaps</button>
+        <button class="toggle-pill active" data-layer="structure">Structure</button>
+        <button class="toggle-pill active" data-layer="liquidity">Liquidity</button>
+        <button class="toggle-pill active" data-layer="vwap">VWAP</button>
+        <button class="toggle-pill active" data-layer="vdelta">Volume Delta</button>
+      </div>
+      <button class="btn" id="btnCloseModal">Close &times;</button>
+    </div>
+    <div class="modal-body">
+      <div class="chart-stage">
+        <div id="lwChartWrap"><canvas id="zoneOverlayCanvas"></canvas></div>
+      </div>
+      <aside class="modal-sidebar" id="modalSidebar"></aside>
+    </div>
+  </div>
+</div>
+
+<script>
+@@JS@@
+</script>
+</body>
+</html>

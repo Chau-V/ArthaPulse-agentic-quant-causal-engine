@@ -50,6 +50,22 @@ def _normalize_single_df(raw: pd.DataFrame) -> pd.DataFrame | None:
     return df
 
 
+def drop_forming_bar(df: pd.DataFrame, symbol: str, timeframe: str, now: pd.Timestamp | None = None) -> pd.DataFrame:
+    """Remove the last bar if it has not closed yet (timestamps are naive IST)."""
+    if df is None or df.empty or not isinstance(df.index, pd.DatetimeIndex):
+        return df
+    now = now or pd.Timestamp.now(tz="Asia/Kolkata").tz_localize(None)
+    start = df.index[-1]
+    indian = symbol.endswith(".NS") or symbol.startswith(("^NSE", "^BSE", "^CNX"))
+    session_end = start.normalize() + pd.Timedelta(hours=15, minutes=30)
+    if timeframe == "1D":
+        forming = now < session_end if indian else start.date() >= now.date()
+    else:
+        end = start + pd.Timedelta(minutes={"1H": 60, "15m": 15, "5m": 5}[timeframe])
+        forming = now < (min(end, session_end) if indian else end)
+    return df.iloc[:-1] if forming else df
+
+
 def batch_download_ohlcv(
     yf_symbols: list[str],
     timeframe: str = "1D",
@@ -116,7 +132,15 @@ def batch_download_ohlcv(
                         out[sym] = norm
                 except Exception:
                     continue
-    return out
+    out = {s: drop_forming_bar(d, s, timeframe) for s, d in out.items()}
+    if timeframe == "1D":
+        from .data_quality import find_price_breaks
+
+        for sym, d in out.items():
+            for b in find_price_breaks(d):
+                logger.warning("Suspicious price jump in %s on %s (ratio %s, %s): check for an unadjusted corporate action",
+                               sym, b["date"].date(), b["ratio"], b["looks_like"])
+    return {s: d for s, d in out.items() if not d.empty}
 
 
 def fetch_benchmarks_and_sectors(timeframe: str = "1D") -> dict[str, Any]:

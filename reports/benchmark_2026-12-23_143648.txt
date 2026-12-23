@@ -1,0 +1,21 @@
+command: scripts/benchmark_pipeline.py --repeat 3 --mlflow
+run at: 2026-12-23 14:36:48 | git commit: 49d5292
+python 3.11.18 | pandas 3.1.2 | numpy 2.4.6 | scikit-learn 1.9.1
+
+scan benchmark: Equity Cash | NIFTY 50 | 1D | 3 runs
+
+| step | time |
+|---|---|
+Suspicious price jump in TRENT.NS on 2026-01-01 (ratio 0.6695, possible split, bonus or demerger, ratio about 2/3, e.g. a 1:2 bonus): check for an unadjusted corporate action
+| scan run 1 (cold) | 15.38 s |
+Suspicious price jump in TRENT.NS on 2026-01-01 (ratio 0.6695, possible split, bonus or demerger, ratio about 2/3, e.g. a 1:2 bonus): check for an unadjusted corporate action
+| scan run 2 (warm) | 14.57 s |
+Suspicious price jump in TRENT.NS on 2026-01-01 (ratio 0.6695, possible split, bonus or demerger, ratio about 2/3, e.g. a 1:2 bonus): check for an unadjusted corporate action
+| scan run 3 (warm) | 14.98 s |
+| page render | 82.4 ms |
+
+cold 15.38 s | warm median 14.78 s | range 14.57 to 15.38 s | page 5590 KB | 50 symbols scanned
+2026/12/23 14:37:35 INFO mlflow.tracking.fluent: Experiment with name 'arthapulse-benchmark' does not exist. Creating a new experiment.
+logged to MLflow experiment 'arthapulse-benchmark' (view: mlflow ui --backend-store-uri sqlite:///mlruns.db)
+
+report saved: reports\benchmark_2026-12-23_143648.txt

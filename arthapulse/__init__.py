@@ -1,10 +1,10 @@
-"""ArthaPulse: Agentic Multi-Asset Quantitative Engine."""
+"""ArthaPulse: Multi-Asset Quantitative Research Engine."""
 
 from __future__ import annotations
 
 __title__ = "ArthaPulse"
 __subtitle__ = (
-    "Agentic Multi-Asset Quantitative Engine · Zero-Look-Ahead Causal Market Structure, "
+    "Multi-Asset Quantitative Research Engine · Point-in-Time Market Structure, "
     "Unsupervised Anomaly Detection & Institutional Flows"
 )
 __author__ = "Chau"

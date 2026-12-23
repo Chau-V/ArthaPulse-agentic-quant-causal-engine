@@ -1,0 +1,208 @@
+{
+ "command": [
+  "scripts/walk_forward_anomaly.py",
+  "--prices",
+  "data/snapshots/walk_forward_prices_2026-12-22_181234.csv.gz",
+  "--membership",
+  "reference/nifty50_membership_intervals.csv",
+  "--from-date",
+  "2026-06-01",
+  "--exclude",
+  "TRENT.NS",
+  "TMPV.NS"
+ ],
+ "rows": [
+  {
+   "horizon": 1,
+   "period": "",
+   "method": "isolation_forest",
+   "lift": 0.27388190411007507,
+   "lo": 0.1487561041214111,
+   "hi": 0.42558081981557055
+  },
+  {
+   "horizon": 1,
+   "period": "",
+   "method": "max_feature",
+   "lift": 0.21340570925939417,
+   "lo": 0.0956193016075189,
+   "hi": 0.35737959313267503
+  },
+  {
+   "horizon": 1,
+   "period": "",
+   "method": "volume_z",
+   "lift": 0.12977158707518832,
+   "lo": 0.06104740373247837,
+   "hi": 0.19626602434564247
+  },
+  {
+   "horizon": 1,
+   "period": "",
+   "method": "recent_volatility",
+   "lift": 0.091559134767778,
+   "lo": 0.024598969340945617,
+   "hi": 0.15962780335140203
+  },
+  {
+   "horizon": 1,
+   "period": "",
+   "method": "forest_minus_volume_z",
+   "lift": 0.14089334543379614,
+   "lo": 0.056370086263872334,
+   "hi": 0.2553423788843652
+  },
+  {
+   "horizon": 1,
+   "period": "",
+   "method": "forest_minus_max_feature",
+   "lift": 0.0599173896472136,
+   "lo": 0.014990933122890121,
+   "hi": 0.10824576162861808
+  },
+  {
+   "horizon": 1,
+   "period": "(from 2026-06-01)",
+   "method": "isolation_forest",
+   "lift": 0.18253299128190847,
+   "lo": 0.03886562322270135,
+   "hi": 0.34616572072291263
+  },
+  {
+   "horizon": 1,
+   "period": "(from 2026-06-01)",
+   "method": "max_feature",
+   "lift": 0.11036201756590813,
+   "lo": -0.008773307641209566,
+   "hi": 0.26038443276993367
+  },
+  {
+   "horizon": 1,
+   "period": "(from 2026-06-01)",
+   "method": "volume_z",
+   "lift": 0.048093022642359706,
+   "lo": -0.0629153750912788,
+   "hi": 0.17177433444447354
+  },
+  {
+   "horizon": 1,
+   "period": "(from 2026-06-01)",
+   "method": "recent_volatility",
+   "lift": 0.12286716885521032,
+   "lo": -0.01640983369333417,
+   "hi": 0.28812413038577667
+  },
+  {
+   "horizon": 1,
+   "period": "(from 2026-06-01)",
+   "method": "forest_minus_volume_z",
+   "lift": 0.13668924227703436,
+   "lo": 0.016189102963921034,
+   "hi": 0.26360049070352715
+  },
+  {
+   "horizon": 1,
+   "period": "(from 2026-06-01)",
+   "method": "forest_minus_max_feature",
+   "lift": 0.07435472841110326,
+   "lo": -0.07358367861395979,
+   "hi": 0.2201297887695222
+  },
+  {
+   "horizon": 5,
+   "period": "",
+   "method": "isolation_forest",
+   "lift": 0.05278442118956672,
+   "lo": -0.00296215406113241,
+   "hi": 0.10725759014118041
+  },
+  {
+   "horizon": 5,
+   "period": "",
+   "method": "max_feature",
+   "lift": 0.03525917285687297,
+   "lo": -0.015063872236821828,
+   "hi": 0.08508056117376164
+  },
+  {
+   "horizon": 5,
+   "period": "",
+   "method": "volume_z",
+   "lift": -0.009609449443604312,
+   "lo": -0.050812440486768765,
+   "hi": 0.034340514131639
+  },
+  {
+   "horizon": 5,
+   "period": "",
+   "method": "recent_volatility",
+   "lift": 0.002053137832417562,
+   "lo": -0.05614368917804216,
+   "hi": 0.0575596421436676
+  },
+  {
+   "horizon": 5,
+   "period": "",
+   "method": "forest_minus_volume_z",
+   "lift": 0.06108095030966639,
+   "lo": 0.02691500841133849,
+   "hi": 0.10546155668407624
+  },
+  {
+   "horizon": 5,
+   "period": "",
+   "method": "forest_minus_max_feature",
+   "lift": 0.016965856973551886,
+   "lo": -0.01350698294560586,
+   "hi": 0.0473586184912291
+  },
+  {
+   "horizon": 5,
+   "period": "(from 2026-06-01)",
+   "method": "isolation_forest",
+   "lift": -0.0012390036821199324,
+   "lo": -0.054876629843480615,
+   "hi": 0.0558686153053681
+  },
+  {
+   "horizon": 5,
+   "period": "(from 2026-06-01)",
+   "method": "max_feature",
+   "lift": 0.024754552513841732,
+   "lo": -0.06300223819095982,
+   "hi": 0.0984920907511006
+  },
+  {
+   "horizon": 5,
+   "period": "(from 2026-06-01)",
+   "method": "volume_z",
+   "lift": -0.019056193364212604,
+   "lo": -0.0879526301606301,
+   "hi": 0.04173011977183543
+  },
+  {
+   "horizon": 5,
+   "period": "(from 2026-06-01)",
+   "method": "recent_volatility",
+   "lift": 0.007041922022540836,
+   "lo": -0.11264059610342284,
+   "hi": 0.1276397678194286
+  },
+  {
+   "horizon": 5,
+   "period": "(from 2026-06-01)",
+   "method": "forest_minus_volume_z",
+   "lift": 0.018460117762797375,
+   "lo": -0.037702902218830166,
+   "hi": 0.078818045650559
+  },
+  {
+   "horizon": 5,
+   "period": "(from 2026-06-01)",
+   "method": "forest_minus_max_feature",
+   "lift": -0.025694074441354124,
+   "lo": -0.1234869494740324,
+   "hi": 0.0750609112249499
+  }
+ ]
+}

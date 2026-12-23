@@ -9,14 +9,12 @@ Zero manual CSV uploads. Uses documented public endpoints and installed packages
 
 from __future__ import annotations
 
-import json
 import logging
 import re
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta, timezone
 from io import StringIO
-from pathlib import Path
 from typing import Any
 
 import pandas as pd
@@ -312,7 +310,7 @@ def _fetch_delivery_snapshot(existing_map: dict[str, Any], existing_date: str | 
         if dp is not None:
             out[sym] = {
                 "delivery_pct": round(dp, 2),
-                "delivery_delta": round(dp - prev_dp, 2) if prev_dp is not None else 0.0,
+                "delivery_delta": round(dp - prev_dp, 2) if prev_dp is not None else None,
                 "delivery_qty": int(deliv_qty or 0),
                 "traded_qty": int(qty or 0),
                 "turnover_cr": round((turnover_lacs or 0.0) / 100.0, 2),

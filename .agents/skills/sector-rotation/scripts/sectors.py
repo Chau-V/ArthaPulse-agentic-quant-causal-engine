@@ -36,9 +36,11 @@ import statistics
 import sys
 from datetime import datetime
 from pathlib import Path
+from typing import Any
 
 _TA_PATH = Path(__file__).resolve().parents[2] / "technical-analysis" / "scripts" / "ta.py"
 _spec = importlib.util.spec_from_file_location("sector_rotation_ta", _TA_PATH)
+assert _spec is not None and _spec.loader is not None
 ta = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(ta)
 
@@ -258,7 +260,7 @@ def parse_overrides(pairs: list, map_file: str | None) -> dict:
                 raise SectorError(f"--map {map_file}: invalid JSON ({e.msg})")
             if not isinstance(data, dict):
                 raise SectorError("--map JSON must be an object {\"NAME\": \"TICKER\"}")
-            items = data.items()
+            items: Any = data.items()
         else:
             rows = list(csv.reader(text.splitlines()))
             items = [(r[0], r[1]) for r in rows if len(r) >= 2 and r[0].strip().lower() not in ("name", "index", "key")]
@@ -330,10 +332,11 @@ def rrg_series(sector: list, bench: list, smooth: int = 3, window: int = 10, mom
     rs_s = ta.ema(rs, smooth) if smooth > 1 else rs
     base = ta.sma(rs_s, window)
     ratio = [100 * x / m if x is not None and m else None for x, m in zip(rs_s, base)]
-    momentum = [None] * len(ratio)
+    momentum: list[Any] = [None] * len(ratio)
     for i in range(mom, len(ratio)):
-        if ratio[i] is not None and ratio[i - mom]:
-            momentum[i] = 100 * ratio[i] / ratio[i - mom]
+        cur, prev = ratio[i], ratio[i - mom]
+        if cur is not None and prev:
+            momentum[i] = 100 * cur / prev
     return ratio, momentum
 
 
@@ -426,7 +429,7 @@ def rotation_read(rows: list) -> dict:
     """Cyclical-vs-defensive tilt from RS-Ratio and 3-month relative return."""
     cyc = [r for r in rows if r.get("group") == "cyclical" and r.get("rs_ratio") is not None]
     dfn = [r for r in rows if r.get("group") == "defensive" and r.get("rs_ratio") is not None]
-    out = {"cyclicals": [r["key"] for r in cyc], "defensives": [r["key"] for r in dfn]}
+    out: dict[str, Any] = {"cyclicals": [r["key"] for r in cyc], "defensives": [r["key"] for r in dfn]}
     if not cyc or not dfn:
         out.update(tilt="n/a", reason="need at least one cyclical and one defensive index with RRG data")
         return out
@@ -526,7 +529,7 @@ def load_members(path: str) -> dict:
         cy = next((cols[c] for c in ("symbol", "ticker", "stock", "tradingsymbol") if c in cols), None)
         if not cs or not cy:
             raise SectorError(f"--members needs 'sector' and 'symbol' columns; found {list(cols)}")
-        out = {}
+        out: dict[str, Any] = {}
         for r in reader:
             sec, sym = (r.get(cs) or "").strip(), (r.get(cy) or "").strip().upper()
             if sec and sym:

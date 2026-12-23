@@ -9,10 +9,10 @@ from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-import numpy as np
 import pandas as pd
 
 from . import __author__, __subtitle__, __title__, __version__
+from .anomaly import score_against_history
 from .cache_utils import atomic_write_text
 from .causal_smc import _chart_time, compute_causal_smc
 from .config import (
@@ -24,6 +24,7 @@ from .config import (
     UNIVERSES_BY_ASSET,
 )
 from .data_loader import batch_download_ohlcv, fetch_benchmarks_and_sectors
+from .data_quality import summarize_breaks
 from .institutional_feeds import get_institutional_context
 from .quant_ml import (
     compute_21_sector_matrix,
@@ -33,7 +34,6 @@ from .quant_ml import (
     compute_mad_volume_zscore,
     compute_market_regime,
     extract_anomaly_features,
-    score_isolation_forest,
 )
 from .universes import resolve_universe
 
@@ -139,7 +139,8 @@ def _assemble_drilldown(
         "change_pct": change_pct,
         "unit": meta_info.get("unit", "INR"),
         "mad_vol_z": meta_info.get("mad_vol_z", 0.0),
-        "anomaly_score": meta_info.get("anomaly_score", 0),
+        "anomaly_score": meta_info.get("anomaly_score"),
+        "anomaly_basis": meta_info.get("anomaly_basis", "unknown"),
         "climax_score": meta_info.get("climax_score", 0),
         "exhaustion_alert": meta_info.get("exhaustion_alert"),
         "delivery_pct": deliv.get("delivery_pct"),
@@ -176,6 +177,21 @@ def build_symbol_drilldown(
     )
 
 
+def delivery_usable(delivery_date: str | None, bar_date: Any, intraday_mode: bool) -> bool:
+    """Delivery data may be used only if it is not from the future and is not stale.
+
+    Daily bars need the same session's delivery; intraday bars may use the previous session's
+    (at most 4 calendar days back, to cover weekends and holidays).
+    """
+    if not delivery_date:
+        return False
+    try:
+        age = (bar_date - pd.Timestamp(delivery_date).date()).days
+    except Exception:
+        return False
+    return 1 <= age <= 4 if intraday_mode else age == 0
+
+
 def _compute_conviction_and_score(
     item: dict[str, Any],
     smc_res: dict[str, Any],
@@ -184,7 +200,8 @@ def _compute_conviction_and_score(
     """Compute signed radar score and 1-5 dot conviction."""
     chg = item["change_pct"]
     vol_z = item["mad_vol_z"]
-    anom = item["anomaly_score"]
+    anom = item.get("anomaly_score")
+    anom_basis = item.get("anomaly_basis")
     s_dir = smc_res["latest_structure_dir"]
     deliv_pct = item.get("delivery_pct") or 0.0
     deliv_delta = item.get("delivery_delta") or 0.0
@@ -195,7 +212,9 @@ def _compute_conviction_and_score(
     if dir_sign == 0:
         dir_sign = 1 if item["displacement_curve"][-1] >= 0 else -1
 
-    base_mag = abs(chg) * 8.5 + max(0.0, vol_z) * 7.5 + (anom / 100.0) * 18.0
+    # Only add percentile anomaly boost when scored against history (never mix cross-sectional min-max rank)
+    anom_boost = (max(0.0, float(anom) - 50.0) / 50.0) * 18.0 if (anom is not None and anom_basis == "history") else 0.0
+    base_mag = abs(chg) * 8.5 + max(0.0, vol_z) * 7.5 + anom_boost
     if s_dir == dir_sign:
         base_mag += 14.0
     if deliv_pct >= 50.0 and deliv_delta > 0:
@@ -239,6 +258,8 @@ def _analyze_instrument_task(
     """Compute causal structure, robust Z-scores, exhaustion & ML features for one instrument."""
     it, df_daily, df_active, intraday_mode, swing_len, deliv, deal, in_fno_ban, corp_action = task
     if df_active is None or len(df_active) < 15:
+        if intraday_mode:
+            return None  # no usable intraday data: skip rather than show daily data as intraday
         df_active = df_daily
     if df_active is None or len(df_active) < 15:
         return None
@@ -275,7 +296,7 @@ def _analyze_instrument_task(
         if df_daily is not None and len(df_daily) >= 35
         else {"climax_score": 0, "stage": "not extended", "alert": None}
     )
-    ml_feat = extract_anomaly_features(df_active, mad_z, deliv.get("delivery_delta", 0.0))
+    ml_feat = extract_anomaly_features(df_active, mad_z, deliv.get("delivery_delta") or 0.0)
     latest_bos_dt = smc_res["bos_events"][-1]["date"] if smc_res["bos_events"] else ""
 
     item_dict = {
@@ -423,6 +444,7 @@ def run_radar(
             daily_map = f_daily.result()
             tf_map = f_tf.result()
 
+    price_check = summarize_breaks(daily_map)
     deliv_map = inst_ctx.get("delivery_by_symbol", {})
     deals_map = inst_ctx.get("deals_by_symbol", {})
     ban_set = set(inst_ctx.get("fno_ban_list", []))
@@ -443,7 +465,11 @@ def run_radar(
             df_active,
             intraday_mode,
             swing_len,
-            deliv_map.get(sym, {}),
+            deliv_map.get(sym, {})
+            if df_active is not None
+            and len(df_active) > 0
+            and delivery_usable(inst_ctx.get("delivery_date"), df_active.index[-1].date(), intraday_mode)
+            else {},
             deals_map.get(sym, {}),
             sym in ban_set,
             corp_map.get(sym),
@@ -453,8 +479,8 @@ def run_radar(
         tasks, max_workers=max_workers, parallel_mode=parallel_mode
     )
 
-    # 3. Cross-sectional IsolationForest Anomaly Scoring
-    score_isolation_forest(scanned)
+    # 3. IsolationForest scoring against past bars
+    score_against_history(scanned)
 
     # 4. Compute preliminary direction for sector breadth & 21-sector RRG matrix
     for it in scanned:
@@ -522,6 +548,8 @@ def run_radar(
         bdf_daily = bench_sec["daily_benchmarks"].get(b["yf"])
         bdf_tf = bench_sec["tf_benchmarks"].get(b["yf"])
         if bdf_tf is None or bdf_tf.empty:
+            if intraday_mode:
+                continue  # no intraday data for this benchmark; do not substitute daily bars
             bdf_tf = bdf_daily
         if bdf_tf is None or len(bdf_tf) < 15:
             continue
@@ -613,6 +641,7 @@ def run_radar(
             "data_source": "yfinance + Automated Flows",
             "generated_at": datetime.now(IST).strftime("%d %b %Y, %H:%M IST"),
             "last_bar_date": last_bar_date or datetime.now(IST).strftime("%Y-%m-%d"),
+            "data_quality": price_check,
             "market_status": _market_session_status(),
         },
         "regime": regime_read,

@@ -40,6 +40,7 @@ import math
 import sys
 from datetime import date
 from pathlib import Path
+from typing import Any
 
 
 def _load_ta():
@@ -61,7 +62,7 @@ PROXY_VOLUME = {"NIFTY": "NIFTYBEES", "NIFTY50": "NIFTYBEES", "^NSEI": "NIFTYBEE
                 "BANKNIFTY": "BANKBEES", "NIFTYBANK": "BANKBEES", "^NSEBANK": "BANKBEES"}
 WEEKDAYS = {"mon": 0, "tue": 1, "wed": 2, "thu": 3, "fri": 4}
 
-DEFAULTS = {
+DEFAULTS: dict[str, Any] = {
     "dd_pct": 0.2,            # decline that counts as a distribution day (with higher volume)
     "dd_window": 25,          # a distribution day stays in the count for 25 sessions incl. itself
     "dd_clear_pct": 5.0,      # ...or until a close this far above its close
@@ -85,7 +86,8 @@ def num(x, d=2) -> str:
     neg = x < 0
     whole, _, frac = f"{abs(x):.{d}f}".partition(".")
     if len(whole) > 3:
-        head, tail, groups = whole[:-3], whole[-3:], []
+        head, tail = whole[:-3], whole[-3:]
+        groups: list[str] = []
         while len(head) > 2:
             groups.insert(0, head[-2:])
             head = head[:-2]
@@ -111,7 +113,7 @@ def attach_volume(rows: list, vol_rows: list) -> list:
 def choose_volume(rows: list, name: str, volume_rows: list | None = None, volume_label: str | None = None,
                   force_price_only: bool = False, fetcher=None) -> tuple:
     """Return (rows, mode, source, notes). mode is 'volume' or 'price-only'."""
-    notes = []
+    notes: list[str] = []
     if force_price_only:
         return rows, "price-only", "none (forced)", ["Price-only mode requested: volume conditions skipped."]
     if volume_rows is not None:
@@ -252,8 +254,11 @@ def follow_through(rows: list, mode: str = "volume", ftd_pct: float = 1.2, min_d
     lo = [r["low"] for r in rows]
     ds = lambda i: rows[i]["date"].date().isoformat()
     thin = thin_sessions(rows) if mode == "volume" else set()
-    state, peak_i, low_i, day1_i, ftd_i = "uptrend", 0, None, None, None
-    events = []
+    state, peak_i = "uptrend", 0
+    low_i: Any = None
+    day1_i: Any = None
+    ftd_i: Any = None
+    events: list[dict[str, Any]] = []
     for i in range(1, len(rows)):
         chg = (c[i] / c[i - 1] - 1) * 100
         if state == "follow_through":
@@ -356,7 +361,7 @@ def trend_context(rows: list) -> dict:
             "high_52w": round(rows[hi_i]["high"], 2), "high_date": rows[hi_i]["date"].date().isoformat(),
             "low_52w": round(rows[lo_i]["low"], 2), "low_date": rows[lo_i]["date"].date().isoformat(),
             "drawdown_pct": dd, "above_low_pct": pct(c[t], rows[lo_i]["low"]),
-            "sessions_since_high": t - hi_i, "sessions_since_low": t - lo_i, "depth": depth_class(dd)}
+            "sessions_since_high": t - hi_i, "sessions_since_low": t - lo_i, "depth": depth_class(dd) if dd is not None else None}
 
 
 # ---------------------------------------------------------------------------
@@ -485,7 +490,7 @@ def analyse(rows: list, name: str, mode: str = "volume", volume_source: str = "o
         raise ValueError(f"only {len(rows)} sessions; need at least 30 (250+ for the 52-week and 200 DMA read)")
     notes = list(notes or [])
     auto = ftd_pct is None
-    ftd_pct = auto_ftd_pct(rows) if auto else ftd_pct
+    ftd_pct = auto_ftd_pct(rows) if ftd_pct is None else ftd_pct
     dist = distribution_days(rows, mode, dd_pct, window, clear_pct, price_only_pct, stalling, ignore,
                              expiry_weekday)
     ftd = follow_through(rows, mode, ftd_pct, min_day, correction_pct, ignore)
