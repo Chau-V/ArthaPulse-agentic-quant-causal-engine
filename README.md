@@ -2,7 +2,7 @@
 
 **Multi-Asset Quantitative Research Engine · Point-in-Time Market Structure, Unsupervised Anomaly Detection & Institutional Flows**
 
-*Built by Chau* · [Repository](https://github.com/Chau-V/ArthaPulse-agentic-quant-causal-engine) · [Live Interactive Web View (GitHub Pages)](https://chau-v.github.io/ArthaPulse-agentic-quant-causal-engine/)
+*Built by Chau* · [Repository](https://github.com/Chau-V/ArthaPulse-agentic-quant-causal-engine) · [Live Interactive Web View (GitHub Pages)](https://chau-v.github.io/ArthaPulse-agentic-quant-causal-engine/) · [Live Streamlit App](https://arthapulse-agentic-quant-causal-engine.streamlit.app/)
 
 ArthaPulse is an applied AI research and ML systems engine investigating **non-anticipative causal representation**, **unsupervised anomaly detection**, and **deterministic analysis tools** on noisy, non-stationary time series (evaluated empirically across Indian equity, derivatives, and commodity microstructure). Rather than relying on black-box predictors or look-ahead-biased indicators, ArthaPulse integrates a **strictly $\mathcal{F}_t$-measurable bar-close structural engine** ([causal_smc.py](arthapulse/causal_smc.py)), **5-D point-in-time historical IsolationForest anomaly scoring with prior-window Robust MAD scale estimation** ([anomaly.py](arthapulse/anomaly.py); with 6-D cross-sectional fallback in [quant_ml.py](arthapulse/quant_ml.py) when history is short), **deterministic JSON-contract skills, ready for agent use** ([.agents/skills/](.agents/skills/)), and **dual-mode distributed serving (not distributed training)** (Starlette/Uvicorn, Redis distributed locks, ARQ workers, Prometheus metrics, and Docker Compose) alongside 21-sector Relative Rotation Graphs (RRG) and automated institutional flow pipelines.
 
@@ -252,11 +252,11 @@ Every push to main and every 15-minute NSE market-hours run in [.github/workflow
 
 ## Tech Stack
 
-- **Core & Machine Learning:** Python 3.11+, pandas, numpy, scikit-learn (IsolationForest), smartmoneyconcepts (causal bar-close wrapper)
+- **Core & Machine Learning:** Python 3.11+, pandas, numpy, scikit-learn (IsolationForest)
 - **Market & Institutional Feeds:** yfinance, nselib, bseindia, requests, BeautifulSoup4, lxml
 - **Agentic & Quantitative Architecture:** Modular Deterministic Skills ([.agents/skills/](.agents/skills/)), [causal_smc.py](arthapulse/causal_smc.py), [quant_ml.py](arthapulse/quant_ml.py), [engine.py](arthapulse/engine.py)
 - **Visualization & Interfaces:** Starlette + Uvicorn, Streamlit, TradingView Lightweight Charts (with HTML5 Canvas fallback), Jupyter Notebook ([arthapulse_lab.ipynb](arthapulse_lab.ipynb))
-- **Distributed Systems, Observability & CI/CD:** Redis, ARQ Async Worker Queue, Prometheus Metrics, Docker / Docker Compose (amd64 & arm64), GitHub Actions, GitHub Pages, Streamlit Community Cloud
+- **Distributed Systems, Observability & CI/CD:** Redis, ARQ Async Worker Queue, Prometheus Metrics, Docker / Docker Compose (amd64 & arm64), GitHub Actions, [GitHub Pages](https://chau-v.github.io/ArthaPulse-agentic-quant-causal-engine/), [Streamlit Community Cloud](https://arthapulse-agentic-quant-causal-engine.streamlit.app/)
 
 ---
 
