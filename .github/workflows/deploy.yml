@@ -1,7 +1,9 @@
 name: Deploy ArthaPulse Engine Report to GitHub Pages
 
 on:
-  push:
+  workflow_run:
+    workflows: ["CI (lint, types, tests)"]
+    types: [completed]
     branches: ["main"]
   workflow_dispatch:
   schedule:
@@ -21,6 +23,7 @@ concurrency:
 
 jobs:
   build:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -35,14 +38,6 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements.txt -c requirements.lock.txt
-
-      - name: Run unit tests (causal invariance & ML)
-        if: github.event_name != 'schedule'
-        env:
-          PYTHONUTF8: "1"
-          PYTHONIOENCODING: "utf-8"
-        run: |
-          python -m unittest discover -s tests -v
 
       - name: Restore institutional flow history
         # The FII/DII history lives in data/institutional_cache.json, which Git ignores. Without this,
