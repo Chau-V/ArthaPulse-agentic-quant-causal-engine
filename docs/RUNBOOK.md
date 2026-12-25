@@ -36,7 +36,7 @@ If a command says `ModuleNotFoundError: arthapulse`, you are in the wrong folder
 | All tests with a per-file table, Ruff and mypy counts, saved report and MLflow record | `python scripts/run_test_suite.py --with-checks --mlflow` |
 | One file | `python -m pytest -q tests/test_zones.py` |
 | Tests whose name contains a word | `python -m pytest -q -k prefix` |
-| Same as the GitHub build | `python -m unittest discover -s tests` |
+| Alternative via standard-library unittest | `python -m unittest discover -s tests` |
 | Style check (whole repository) | `ruff check .` |
 | Type check (45 files: package, scripts, tests, skill scripts, server, apps) | `mypy` |
 

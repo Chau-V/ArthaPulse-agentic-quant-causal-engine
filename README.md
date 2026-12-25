@@ -249,7 +249,7 @@ Deterministic, offline-safe unit tests live in [tests/](tests/):
 - [tests/test_stage_b_distributed.py](tests/test_stage_b_distributed.py): Verifies Redis distributed locks & token release, shared cache hits, `ARQ` worker job lifecycle, `/metrics` Prometheus exposition, and `503` degraded readiness checks using `fakeredis`.
 - Additional suites: [test_anomaly.py](tests/test_anomaly.py) (historical scoring & zero-volume `insufficient_data` guard), [test_properties.py](tests/test_properties.py) (Hypothesis random-series invariance), [test_zones.py](tests/test_zones.py) (FVG/OB/liquidity prefix checks), [test_forming_bar.py](tests/test_forming_bar.py), [test_stage_c_fixes.py](tests/test_stage_c_fixes.py), [test_stage_d.py](tests/test_stage_d.py), and [test_tracking_and_reports.py](tests/test_tracking_and_reports.py) (**48 tests total**).
 
-Every push to main and every 15-minute NSE market-hours run in [.github/workflows/deploy.yml](.github/workflows/deploy.yml) executes `python -m unittest discover -s tests -v` before generating and deploying GitHub Pages.
+Every push to `main` and every pull request runs `ruff`, `mypy`, and `pytest` (including Hypothesis and offline ablation checks) in [.github/workflows/ci.yml](.github/workflows/ci.yml). [.github/workflows/deploy.yml](.github/workflows/deploy.yml) deploys GitHub Pages only after `ci.yml` succeeds, and also refreshes the live page every 15 minutes during NSE market hours without re-running tests.
 
 ---
 
@@ -299,7 +299,7 @@ ArthaPulse-agentic-quant-causal-engine/
 ├── .devcontainer/               # Reproducible Python 3.11 dev-container configuration
 ├── .streamlit/config.toml       # Dark theme configuration for Streamlit Community Cloud
 ├── .github/workflows/ci.yml     # CI lint, type-check, and pytest workflow
-├── .github/workflows/deploy.yml # Unit tests + 15-min NSE market-hours GitHub Pages deploy
+├── .github/workflows/deploy.yml # 15-min NSE market-hours GitHub Pages deploy (gated by ci.yml)
 ├── Dockerfile                   # Multi-arch (amd64 & arm64) production image
 ├── docker-compose.yml           # Redis + multi-worker API + scalable ARQ worker stack
 ├── worker.py                    # ARQ background worker & scheduled NIFTY 50 warmup
