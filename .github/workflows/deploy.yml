@@ -37,6 +37,7 @@ jobs:
           pip install -r requirements.txt -c requirements.lock.txt
 
       - name: Run unit tests (causal invariance & ML)
+        if: github.event_name != 'schedule'
         env:
           PYTHONUTF8: "1"
           PYTHONIOENCODING: "utf-8"

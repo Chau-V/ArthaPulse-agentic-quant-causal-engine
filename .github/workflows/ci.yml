@@ -3,7 +3,6 @@ name: CI (lint, types, tests)
 on:
   pull_request:
   push:
-    branches-ignore: ["main"]
 
 jobs:
   check:
